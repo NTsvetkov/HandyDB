@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Handy DB
+Comment=Client for MySQL, MariaDB, PostgreSQL, SQL Server, Firebird, SQLite and Access databases
+Comment[bg]=Работа с бази MySQL, MariaDB, PostgreSQL, SQL Server, Firebird, SQLite и Access
+Exec=handy-db
+Icon=handy-db
+Terminal=false
+Categories=Development;Database;
+StartupWMClass=HandyDb

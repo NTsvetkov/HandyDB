@@ -1,0 +1,24 @@
+name: handy-db-firebird-demo
+services:
+  firebird:
+    image: firebirdsql/firebird:5.0.3
+    environment:
+      # Само за синтетичната база, която слуша на този компютър.
+      FIREBIRD_ROOT_PASSWORD: handy-demo-admin
+      FIREBIRD_USER: handy_editor
+      FIREBIRD_PASSWORD: handy-edit-demo
+      FIREBIRD_DATABASE: handy_demo.fdb
+      FIREBIRD_DATABASE_DEFAULT_CHARSET: UTF8
+    ports:
+      - "127.0.0.1:33324:3050"
+    volumes:
+      - firebird-data:/var/lib/firebird/data
+      - ./db/firebird-demo.sql:/docker-entrypoint-initdb.d/10-demo.sql:ro
+    healthcheck:
+      # Сървърът започва да слуша едва след като примерните данни са заредени.
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/3050"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+volumes:
+  firebird-data:

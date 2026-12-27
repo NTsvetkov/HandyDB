@@ -1,0 +1,27 @@
+# Изданието Developer е безплатно, но само за разработка и проби. С пускането се приема лицензът на Microsoft: https://go.microsoft.com/fwlink/?linkid=857698
+name: handy-db-sqlserver-demo
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      # Само за синтетичната база, която слуша на този компютър.
+      MSSQL_SA_PASSWORD: Handy-Demo-Admin1
+    ports:
+      - "127.0.0.1:33322:1433"
+    volumes:
+      - sqlserver-data:/var/opt/mssql
+      - ./db/sqlserver-demo.sql:/demo.sql:ro
+    healthcheck:
+      # Образът не зарежда сам начални данни. Първата проверка след старта ги създава, а следващите само гледат дали са готови.
+      test:
+        - CMD-SHELL
+        - >-
+          q="/opt/mssql-tools18/bin/sqlcmd -C -b -S 127.0.0.1 -U sa -P $$MSSQL_SA_PASSWORD";
+          $$q -d shop_demo -Q "SELECT TOP 1 1 FROM products" || $$q -i /demo.sql
+      interval: 3s
+      timeout: 60s
+      retries: 40
+volumes:
+  sqlserver-data:

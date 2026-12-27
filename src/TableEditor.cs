@@ -1,0 +1,1279 @@
+using Avalonia.Input.Platform;
+using System.Collections.ObjectModel;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.Styling;
+using Avalonia.VisualTree;
+
+namespace HandyDb;
+
+internal sealed class TableEditor : UserControl, ISaves
+{
+    private readonly record struct Cell(int Row, int Column);
+
+    private readonly DemoTable table;
+    private readonly ListBox grid;
+    private readonly ObservableCollection<DemoRow> pageRows = [];
+    private readonly Button previous = Ui.IconButton(Ui.Icons.Previous, Tr("Предишна страница · Ctrl+←"));
+    private readonly Button next = Ui.IconButton(Ui.Icons.Next, Tr("Следваща страница · Ctrl+→"));
+    private readonly TextBlock pageInfo = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button[] sortHeaders;
+    private int pageIndex;
+    private int pageSize = 1000;
+    private int sortColumn;
+    private bool descending;
+    private readonly TextBlock status;
+    private readonly ScrollViewer headerScroll;
+    private readonly Grid headerColumns;
+    private readonly double[] widths;
+    private bool measured;
+    private readonly CheckBox reject = new() { Content = Tr("Симулиран отказ при запис") };
+    private Cell current = new(0, 1);
+    private Cell anchor = new(0, 1);
+    private Cell? editing;
+    private string buffer = "";
+    private bool wholeRows;
+    private bool dragging;
+    private Point dragPoint;
+    private readonly DispatcherTimer dragScroll = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private readonly Func<DemoRow[], Task<bool>>? saveLive;
+    private readonly Func<DemoRow[], Task<bool>>? deleteLive;
+    private readonly Func<int, Task>? sortLive;
+    private readonly Func<int, Task<bool>>? pageLive;
+    private readonly bool[] primary;
+    private readonly bool readOnly;
+    private bool saving;
+    private bool wholeColumns;
+    private bool picking;
+    private long liveOffset;
+
+    public TableEditor(DemoTable table, Func<DemoRow[], Task<bool>>? saveLive = null,
+        Func<int, Task>? sortLive = null, bool[]? primary = null, bool readOnly = false,
+        TextBlock? hostStatus = null, Func<DemoRow[], Task<bool>>? deleteLive = null,
+        Func<int, Task<bool>>? pageLive = null)
+    {
+        this.table = table;
+        this.readOnly = readOnly;
+        this.saveLive = saveLive;
+        this.deleteLive = deleteLive;
+        this.sortLive = sortLive;
+        this.pageLive = pageLive;
+        this.primary = primary ?? new bool[table.Columns.Length];
+        sortHeaders = new Button[table.Columns.Length];
+        status = hostStatus ?? Ui.MutedText("");
+        status.TextWrapping = TextWrapping.Wrap;
+        widths = table.Columns.Select(_ => 120d).ToArray();
+        grid = new ListBox
+        {
+            ItemsSource = pageRows,
+            ItemTemplate = new FuncDataTemplate<DemoRow>((row, _) => row is null ? null : new RowView(this, row), false),
+            Padding = new Thickness(0),
+            Background = Brushes.Transparent,
+            Focusable = true
+        };
+        grid.Styles.Add(new Avalonia.Styling.Style(selector => selector.OfType<ListBoxItem>())
+        {
+            Setters =
+            {
+                new Setter(Avalonia.Controls.Primitives.TemplatedControl.PaddingProperty, new Thickness(0)),
+                new Setter(HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch),
+                new Setter(FocusableProperty, false)
+            }
+        });
+        ScrollViewer.SetHorizontalScrollBarVisibility(grid, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
+        grid.AddHandler(ScrollViewer.ScrollChangedEvent, (_, e) =>
+        {
+            if (e.Source is ScrollViewer viewer && ReferenceEquals(viewer, GridScroll))
+                headerScroll!.Offset = new Vector(viewer.Offset.X, 0);
+        });
+        grid.AddHandler(KeyDownEvent, OnGridKey, RoutingStrategies.Tunnel);
+        AttachedToVisualTree += (_, _) => AppSettings.DecimalSignChanged += OnDecimalSignChanged;
+        DetachedFromVisualTree += (_, _) => StopDragging();
+        DetachedFromVisualTree += (_, _) => AppSettings.DecimalSignChanged -= OnDecimalSignChanged;
+        grid.AddHandler(TextInputEvent, OnGridText, RoutingStrategies.Tunnel);
+        grid.AddHandler(PointerMovedEvent, OnGridPointerMoved, RoutingStrategies.Tunnel, true);
+        grid.AddHandler(PointerReleasedEvent, (_, _) => StopDragging(), RoutingStrategies.Tunnel, true);
+        dragScroll.Tick += (_, _) =>
+        {
+            if (dragging && !saving && GridScroll is { } viewer)
+                ExtendTo(viewer, dragPoint);
+            else
+                StopDragging();
+        };
+
+        var hosted = saveLive is not null || readOnly;
+        if (!readOnly)
+        {
+            AddButton(Tr("Нов ред"), Ui.Icons.Plus, Insert, tip: "Insert");
+            AddButton(Tr("Запиши"), Ui.Icons.Save, SaveCommand, primaryAction: true, tip: Tr("Записва избраните редове · Ctrl+S"));
+            AddButton(Tr("Дублирай"), null, Duplicate, tip: "Ctrl+D");
+            AddButton(Tr("Изтрий ред"), Ui.Icons.Delete, DeleteRows, tip: Tr("Delete при избрани цели редове или Ctrl+Delete"));
+            AddButton(Tr("Задай NULL"), null, () => { SetNull(); return Task.CompletedTask; }, tip: Tr("Delete при избрани клетки"));
+        }
+        if (!readOnly || sortLive is not null)
+            AddButton(Tr("Копирай"), Ui.Icons.Copy, CopySelection, tip: "Ctrl+C");
+        if (!hosted)
+            Buttons.Children.Add(reject);
+
+        void AddButton(string label, string? icon, Func<Task> action, bool primaryAction = false, string? tip = null)
+        {
+            var button = Ui.Button(label, icon, primaryAction, tip);
+            button.Click += async (_, _) => await action();
+            Buttons.Children.Add(button);
+        }
+
+        // Отстоянието вдясно позволява заглавията да се превъртат заедно с редовете докрай.
+        var columns = headerColumns = new Grid
+        {
+            ColumnDefinitions = ColumnWidths(), Height = 26,
+            Margin = new Thickness(0, 0, 40, 0), HorizontalAlignment = HorizontalAlignment.Left
+        };
+        columns.Children.Add(new TextBlock
+        {
+            Text = "#", FontWeight = FontWeight.SemiBold, Margin = new Thickness(7, 0),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center
+        });
+        headerScroll = new ScrollViewer
+        {
+            Content = columns,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        };
+        for (var index = 0; index < table.Columns.Length; index++)
+        {
+            var column = index;
+            var button = new Button
+            {
+                Classes = { "flat", "header" }, HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = AlignsRight(index) ? HorizontalAlignment.Right : HorizontalAlignment.Left,
+                BorderThickness = new Thickness(0, 0, 1, 0), FontWeight = FontWeight.SemiBold
+            };
+            ToolTip.SetTip(button, readOnly && sortLive is null
+                ? Tr("Щракване: избор на колона · Shift+щракване: диапазон")
+                : Tr("Щракване: сортиране · Ctrl/Shift+щракване: избор на колони"));
+            button.AddHandler(PointerPressedEvent, (_, e) =>
+            {
+                if (saving || pageRows.Count == 0 || !e.GetCurrentPoint(button).Properties.IsLeftButtonPressed ||
+                    (!(readOnly && sortLive is null) &&
+                     (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) == 0))
+                    return;
+                AcceptCell();
+                var start = e.KeyModifiers.HasFlag(KeyModifiers.Shift) && wholeColumns ? anchor.Column : column;
+                anchor = new Cell(0, start);
+                current = new Cell(pageRows.Count - 1, column);
+                wholeRows = false;
+                wholeColumns = true;
+                FocusGrid();
+                Refresh();
+                e.Handled = true;
+            }, RoutingStrategies.Tunnel);
+            button.Click += async (_, _) =>
+            {
+                if ((readOnly && sortLive is null) || !CanChangePage())
+                    return;
+
+                if (sortLive is not null)
+                {
+                    await sortLive(column);
+                    return;
+                }
+
+                descending = sortColumn == column && !descending;
+                sortColumn = column;
+                LoadPage(0);
+            };
+            button.Use(BorderBrushProperty, Ui.Line);
+            Grid.SetColumn(button, index + 1);
+            columns.Children.Add(button);
+            sortHeaders[index] = button;
+            columns.Children.Add(ResizeGrip(column));
+        }
+
+        previous.Click += (_, _) => { if (CanChangePage()) LoadPage(pageIndex - 1); };
+        next.Click += (_, _) => { if (CanChangePage()) LoadPage(pageIndex + 1); };
+        var sizes = new ComboBox
+        {
+            ItemsSource = new[] { 100, 250, 500, 1000 }, SelectedItem = pageSize,
+            MinWidth = 75
+        };
+        var restoringSize = false;
+        sizes.SelectionChanged += (_, _) =>
+        {
+            if (restoringSize || sizes.SelectedItem is not int size || size == pageSize)
+                return;
+            if (!CanChangePage())
+            {
+                restoringSize = true;
+                sizes.SelectedItem = pageSize;
+                restoringSize = false;
+                return;
+            }
+
+            pageSize = size;
+            LoadPage(0);
+        };
+        var layout = new DockPanel();
+        void Top(Control control)
+        {
+            DockPanel.SetDock(control, Dock.Top);
+            layout.Children.Add(control);
+        }
+        if (!hosted)
+        {
+            Top(Ui.Toolbar(Buttons, Ui.Context(table.Context, Ui.Chip(Tr("Примерни данни"), Ui.Icons.Edit, Ui.Muted))));
+            var footer = Ui.StatusBar(status, Ui.Row(previous, pageInfo, next, sizes, Ui.MutedText(Tr("реда"))));
+            DockPanel.SetDock(footer, Dock.Bottom);
+            layout.Children.Add(footer);
+        }
+        Top(new Border { Child = headerScroll, BorderThickness = new Thickness(0, 0, 0, 1) }
+            .Use(Border.BorderBrushProperty, Ui.Line).Use(Border.BackgroundProperty, Ui.Window));
+        layout.Children.Add(grid);
+        Content = layout;
+        if (saveLive is null && !readOnly)
+        {
+            LoadPage(0);
+            Report("");
+        }
+    }
+
+    /// <param name="keepPlace">Същата страница е прочетена наново и избраната клетка остава.</param>
+    public void ShowLivePage(SqlPage page, long offset, int? sort, bool descending, bool keepPlace = false)
+    {
+        var place = current;
+        liveOffset = offset;
+        MeasureColumns(page.Rows);
+        pageRows.Clear();
+        foreach (var values in page.Rows)
+            pageRows.Add(new DemoRow(values));
+        for (var index = 0; index < sortHeaders.Length; index++)
+            SetHeader(index, table.Columns[index].Name +
+                (sort == index ? (descending ? " ↓" : " ↑") : sort is null && primary[index] ? " ↑" : ""));
+        Select(keepPlace ? place with { Row = Math.Clamp(place.Row, 0, Math.Max(0, pageRows.Count - 1)) }
+            : new Cell(0, readOnly ? 0 : FirstEditable(isNew: false)));
+        Report("");
+    }
+
+    // TextBlock пази „_“ в името. Като текст в бутон би означавало клавиш за достъп.
+    private void SetHeader(int index, string text) =>
+        sortHeaders[index].Content = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
+
+    private int FirstEditable(bool isNew)
+    {
+        for (var column = 0; column < table.Columns.Length; column++)
+            if (!table.Columns[column].Generated && (isNew || !primary[column]))
+                return column;
+        return 0;
+    }
+
+    private bool CanEdit(Cell cell) => !readOnly && !table.Columns[cell.Column].Generated &&
+        (!primary[cell.Column] || pageRows[cell.Row].IsNew);
+
+    public async Task CopySelection()
+    {
+        if (saving || pageRows.Count == 0 || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+            return;
+        AcceptCell();
+        var rows = Enumerable.Range(Math.Min(anchor.Row, current.Row), Math.Abs(anchor.Row - current.Row) + 1);
+        var columns = wholeRows ? Enumerable.Range(0, table.Columns.Length) :
+            Enumerable.Range(Math.Min(anchor.Column, current.Column), Math.Abs(anchor.Column - current.Column) + 1);
+        var text = string.Join(Environment.NewLine, rows.Select(row =>
+            string.Join("\t", columns.Select(column => Tsv(Shown(pageRows[row], column))))));
+        try
+        {
+            await clipboard.SetTextAsync(text);
+            FocusGrid();
+            Report(Tr("Изборът е копиран."));
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            Report(Tr("Копирането не успя: ") + error.Message);
+        }
+
+        static string Tsv(string? value) => value is null ? "NULL" :
+            value.IndexOfAny(['\t', '\r', '\n', '"']) >= 0 ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
+    }
+
+    public bool CanClose()
+    {
+        if (saving)
+            return false;
+        AcceptCell();
+        if (!pageRows.Any(row => row.IsDirty))
+            return true;
+
+        Report(Tr("Запиши или отмени промените, преди да затвориш таба."));
+        FocusGrid();
+        return false;
+    }
+
+    /// <summary>Приема клетката, която се редактира, и връща броя на незаписаните редове.</summary>
+    public int CountChanges()
+    {
+        if (!saving)
+            AcceptCell();
+        return pageRows.Count(row => row.IsDirty);
+    }
+
+    public async Task<bool> SaveChangesAsync() => !saving && await SaveRows(pageRows);
+
+    /// <summary>Пита при незаписани промени. Връща true, ако табът може да се затвори.</summary>
+    public async Task<bool> CloseAsync()
+    {
+        if (saving)
+            return false;
+        var changes = CountChanges();
+        if (changes == 0)
+            return true;
+        if (TopLevel.GetTopLevel(this) is not Window owner)
+            return false;
+
+        var answer = await Ui.AskSaveAsync(owner, Tr($"Има незаписани промени в „{table.Name}“ (редове: {changes}). Да ги запиша ли?"));
+        if (answer == true && await SaveChangesAsync())
+            return true;
+        if (answer == false)
+        {
+            // Редовете на примерните таблици остават в паметта и след затварянето.
+            foreach (var row in pageRows)
+                row.Changes.Clear();
+            foreach (var row in pageRows.Where(row => row.IsNew).ToArray())
+                pageRows.Remove(row);
+            Select(current with { Row = Math.Clamp(current.Row, 0, Math.Max(0, pageRows.Count - 1)) });
+            return true;
+        }
+        FocusGrid();
+        return false;
+    }
+
+    private bool CanChangePage()
+    {
+        if (saving)
+            return false;
+        AcceptCell();
+        if (!pageRows.Any(row => row.IsDirty))
+            return true;
+
+        Report(Tr("Запиши или отмени промените на страницата, преди да продължиш."));
+        FocusGrid();
+        return false;
+    }
+
+    private int PageCount => Math.Max(1, (table.Rows.Count + pageSize - 1) / pageSize);
+
+    private void LoadPage(int requestedPage, DemoRow? selected = null)
+    {
+        var sorted = table.OrderedRows(sortColumn, descending);
+        var selectedIndex = selected is null ? -1 : Array.IndexOf(sorted, selected);
+        pageIndex = Math.Clamp(selectedIndex < 0 ? requestedPage : selectedIndex / pageSize, 0, PageCount - 1);
+
+        var offset = pageIndex * pageSize;
+        MeasureColumns(sorted.Skip(offset).Take(200).Select(row => row.Values).ToArray());
+        pageRows.Clear();
+        foreach (var row in sorted.Skip(offset).Take(pageSize))
+            pageRows.Add(row);
+
+        previous.IsEnabled = pageIndex > 0;
+        next.IsEnabled = pageIndex + 1 < PageCount;
+        pageInfo.Text = Tr($"{offset + 1:N0}–{offset + pageRows.Count:N0} от {sorted.Length:N0}");
+        for (var index = 0; index < sortHeaders.Length; index++)
+        {
+            var indicator = index == sortColumn ? (descending ? " ↓" : " ↑") : "";
+            SetHeader(index, table.Columns[index].Name + indicator);
+        }
+
+        var rowIndex = selectedIndex < 0 ? 0 : selectedIndex - offset;
+        Select(new Cell(rowIndex, current.Column));
+    }
+
+    public WrapPanel Buttons { get; } = Ui.Tools();
+
+    private ScrollViewer? GridScroll => grid.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+
+    private bool AlignsRight(int column) => table.Columns[column].Numeric;
+
+    private const double NumberWidth = 52;
+
+    private ColumnDefinitions ColumnWidths()
+    {
+        var definition = new ColumnDefinitions();
+        definition.Add(new ColumnDefinition(new GridLength(NumberWidth)));
+        foreach (var width in widths)
+            definition.Add(new ColumnDefinition(new GridLength(width)));
+        return definition;
+    }
+
+    private Grid CreateColumns() =>
+        new Grid { ColumnDefinitions = ColumnWidths(), HorizontalAlignment = HorizontalAlignment.Left }
+            .Use(HeightProperty, Ui.RowHeight);
+
+    /// <summary>Нагласява ширините по първите редове. После не ги мени, за да не скачат колоните при прелистване.</summary>
+    private void MeasureColumns(IReadOnlyList<string?[]> rows)
+    {
+        if (measured)
+            return;
+        measured = rows.Count > 0;
+        for (var index = 0; index < widths.Length; index++)
+        {
+            var column = index;
+            widths[index] = Math.Max(FitWidth(index, rows.Take(200).Select(row => row[column]), 360),
+                table.Columns[index].Multiline ? 200 : table.Columns[index].Numeric ? 56 : 90);
+        }
+        headerColumns.ColumnDefinitions = ColumnWidths();
+    }
+
+    private double FitWidth(int column, IEnumerable<string?> values, double limit)
+    {
+        var longest = values.Select(value => value is null or "NULL" ? "\"NULL\"" : value)
+            .OrderByDescending(value => value.Length).Take(3).Select(value => value.Length > 200 ? value[..200] : value);
+        var width = longest.Select(value => Measure(value, FontWeight.Normal)).DefaultIfEmpty().Max();
+        width = Math.Max(width, Measure(table.Columns[column].Name + " ↑", FontWeight.SemiBold));
+        // Стрелката за избор не бива да закрива стойността.
+        return Math.Min(Math.Ceiling(width) + (!readOnly && !table.Columns[column].Generated && CellPicker.Supports(table.Columns[column]) ? 40 : 18), limit);
+
+        static double Measure(string value, FontWeight weight)
+        {
+            using var layout = new Avalonia.Media.TextFormatting.TextLayout(value.Replace('\n', ' ').Replace('\r', ' '),
+                new Typeface(FontFamily.Default, FontStyle.Normal, weight), Ui.TextSize, null);
+            return layout.Width;
+        }
+    }
+
+    /// <summary>Лента върху десния край на заглавието: влачене сменя ширината, двоен клик я нагласява по данните.</summary>
+    private Border ResizeGrip(int column)
+    {
+        var grip = new Border
+        {
+            Width = 8, HorizontalAlignment = HorizontalAlignment.Right, Background = Brushes.Transparent,
+            Cursor = new Cursor(StandardCursorType.SizeWestEast)
+        };
+        ToolTip.SetTip(grip, Tr("Влачене: ширина · двоен клик: според данните"));
+        Grid.SetColumn(grip, column + 1);
+        double? startX = null;
+        var startWidth = 0d;
+        grip.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed)
+                return;
+            e.Handled = true;
+            if (e.ClickCount == 2)
+            {
+                startX = null;
+                SetWidth(column, FitWidth(column, pageRows.Select(row => Shown(row, column)), 800));
+                return;
+            }
+            startX = e.GetPosition(this).X;
+            startWidth = widths[column];
+            e.Pointer.Capture(grip);
+        };
+        grip.PointerMoved += (_, e) =>
+        {
+            if (startX is { } x)
+                SetWidth(column, startWidth + e.GetPosition(this).X - x);
+        };
+        grip.PointerReleased += (_, e) =>
+        {
+            startX = null;
+            e.Pointer.Capture(null);
+        };
+        grip.PointerCaptureLost += (_, _) => startX = null;
+        return grip;
+    }
+
+    private void SetWidth(int column, double width)
+    {
+        widths[column] = Math.Clamp(Math.Round(width), 40, 1600);
+        ApplyWidths(headerColumns);
+        foreach (var view in grid.GetVisualDescendants().OfType<RowView>())
+            view.ApplyWidths();
+    }
+
+    private void ApplyWidths(Grid target)
+    {
+        for (var index = 0; index < widths.Length; index++)
+        {
+            var definition = target.ColumnDefinitions[index + 1];
+            if (definition.Width.Value != widths[index])
+                definition.Width = new GridLength(widths[index]);
+        }
+    }
+
+    private void ShowColumn(int column)
+    {
+        if (GridScroll is not { } viewer || viewer.Viewport.Width <= 0)
+            return;
+        var left = NumberWidth + widths.Take(column).Sum();
+        var right = left + widths[column];
+        var x = viewer.Offset.X;
+        if (column == 0)
+            x = 0;
+        else if (left < x)
+            x = left;
+        else if (right > x + viewer.Viewport.Width)
+            x = Math.Min(left, right - viewer.Viewport.Width);
+        if (x != viewer.Offset.X)
+            viewer.Offset = new Vector(x, viewer.Offset.Y);
+    }
+
+    public void FocusGrid() => grid.Focus();
+
+    private void Report(string message) => status.Text = message.Length > 0 ? message : Hint;
+
+    public string Hint => readOnly
+        ? Tr("Влачене или Shift + стрелки избира диапазон · Ctrl+C копира")
+        : Tr("Insert нов ред · Enter следващо поле, запис на последното · Esc отмяна · Delete NULL или изтриване на избрани редове");
+
+    private void Refresh()
+    {
+        foreach (var view in grid.GetVisualDescendants().OfType<RowView>())
+            view.Paint();
+    }
+
+    private void Select(Cell cell, bool extend = false, bool rows = false, bool scroll = true)
+    {
+        current = cell;
+        if (!extend)
+            anchor = cell;
+        wholeRows = rows;
+        wholeColumns = false;
+        if (scroll && pageRows.Count > 0)
+        {
+            grid.ScrollIntoView(cell.Row);
+            ShowColumn(cell.Column);
+        }
+        Refresh();
+    }
+
+    private bool Includes(Cell cell) =>
+        Between(cell.Row, anchor.Row, current.Row) &&
+        (wholeRows || Between(cell.Column, anchor.Column, current.Column));
+
+    private static bool Between(int value, int a, int b) =>
+        value >= Math.Min(a, b) && value <= Math.Max(a, b);
+
+    private void OnGridText(object? sender, TextInputEventArgs e)
+    {
+        if (picking)
+            return;
+        // Символите, въведени преди полето да получи фокуса, се добавят към него, за да не се губят.
+        if (editing is not null && !saving && !string.IsNullOrEmpty(e.Text) && !e.Text.Any(char.IsControl) &&
+            (e.Source as Visual)?.FindAncestorOfType<TextBox>(includeSelf: true) is null &&
+            grid.GetVisualDescendants().OfType<TextBox>().FirstOrDefault() is { } pendingEditor)
+        {
+            pendingEditor.Text += e.Text;
+            e.Handled = true;
+            return;
+        }
+        if (saving || pageRows.Count == 0 || editing is not null || string.IsNullOrEmpty(e.Text) ||
+            e.Text.Any(char.IsControl) || !CanEdit(current))
+            return;
+
+        StartEdit(e.Text);
+        e.Handled = true;
+    }
+
+    private async void OnGridKey(object? sender, KeyEventArgs e)
+    {
+        // Клавишите в календара и списъка са само за тях.
+        if (picking)
+            return;
+        if (saving)
+        {
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.C && e.KeyModifiers == KeyModifiers.Control && editing is null)
+        {
+            e.Handled = true;
+            await CopySelection();
+            return;
+        }
+        // Докато се редактира клетка, Ctrl+стрелка мести курсора по думите в нея.
+        if (editing is null && e.KeyModifiers == KeyModifiers.Control && e.Key is (Key.Left or Key.Right))
+        {
+            e.Handled = true;
+            await ChangePage(e.Key == Key.Left ? -1 : 1);
+            return;
+        }
+        if (pageRows.Count == 0 && (readOnly || e.Key is not (Key.Insert or Key.Down)))
+            return;
+
+        if (!readOnly && editing is null && e.KeyModifiers == KeyModifiers.Control && e.Key is (Key.D or Key.Delete))
+        {
+            e.Handled = true;
+            await (e.Key == Key.D ? Duplicate() : DeleteRows());
+            return;
+        }
+
+        var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        if ((e.KeyModifiers & (KeyModifiers.Alt | KeyModifiers.Control | KeyModifiers.Meta)) != 0)
+            return;
+
+        switch (e.Key)
+        {
+            case Key.Insert when !readOnly:
+                e.Handled = true;
+                await Insert();
+                break;
+            case Key.F2 when editing is null && CanEdit(current):
+                StartEdit(Shown(pageRows[current.Row], current.Column) ?? "");
+                break;
+            case Key.F4 when CanPick(current):
+                OpenPicker(current);
+                break;
+            case Key.F4 when CanEdit(current) && table.Columns[current.Column].Multiline:
+                OpenLongEditor();
+                break;
+            case Key.Tab when !readOnly:
+                AcceptCell();
+                // Shift+Tab от първото поле излиза към бутоните над таблицата.
+                if (!MoveToEditableField(shift ? -1 : 1) && shift)
+                    return;
+                break;
+            case Key.Enter when !readOnly:
+                e.Handled = true;
+                AcceptCell();
+                if (!MoveToEditableField(1))
+                    await SaveCommand();
+                break;
+            case Key.Down when !readOnly && !shift && current.Row >= pageRows.Count - 1:
+                e.Handled = true;
+                await Insert();
+                break;
+            case Key.Up:
+            case Key.Down:
+                if (pageRows.Count == 0)
+                    return;
+                AcceptCell();
+                e.Handled = true;
+                if (readOnly || shift || await SaveRows([pageRows[current.Row]]))
+                    Select(current with
+                    {
+                        Row = Math.Clamp(current.Row + (e.Key == Key.Up ? -1 : 1), 0, pageRows.Count - 1)
+                    }, shift, shift && wholeRows);
+                break;
+            case Key.Home when editing is null:
+            case Key.End when editing is null:
+            case Key.PageUp when editing is null:
+            case Key.PageDown when editing is null:
+                e.Handled = true;
+                var target = e.Key switch
+                {
+                    Key.Home => 0,
+                    Key.End => pageRows.Count - 1,
+                    Key.PageUp => current.Row - VisibleRows,
+                    _ => current.Row + VisibleRows
+                };
+                if (readOnly || shift || await SaveRows([pageRows[current.Row]]))
+                    Select(current with { Row = Math.Clamp(target, 0, pageRows.Count - 1) }, shift, wholeRows);
+                break;
+            case Key.Left when editing is null:
+            case Key.Right when editing is null:
+                Select(current with
+                {
+                    Column = Math.Clamp(current.Column + (e.Key == Key.Left ? -1 : 1), 0, table.Columns.Length - 1)
+                }, shift, shift && wholeRows);
+                break;
+            case Key.Delete when !readOnly && editing is null:
+                e.Handled = true;
+                if (wholeRows)
+                    await DeleteRows();
+                else
+                    SetNull();
+                break;
+            case Key.Escape when !readOnly:
+                Cancel();
+                break;
+            default:
+                return;
+        }
+        e.Handled = true;
+    }
+
+    // Един ред от предишния екран остава видим, за да не се губи мястото.
+    private int VisibleRows => GridScroll is { } viewer && grid.GetRealizedContainers().FirstOrDefault() is { Bounds.Height: > 0 } row
+        ? Math.Max(1, (int)(viewer.Viewport.Height / row.Bounds.Height) - 1) : 1;
+
+    private async Task ChangePage(int direction)
+    {
+        var (column, rows) = (current.Column, wholeRows);
+        if (saveLive is null && !readOnly)
+        {
+            if (pageIndex + direction < 0 || pageIndex + direction >= PageCount || !CanChangePage())
+                return;
+            LoadPage(pageIndex + direction);
+        }
+        else if (pageLive is null || !CanChangePage() || !await pageLive(direction))
+        {
+            return;
+        }
+        if (pageRows.Count > 0)
+            Select(new Cell(0, column), rows: rows);
+    }
+
+    private bool MoveToEditableField(int direction)
+    {
+        for (var index = current.Column + direction; index >= 0 && index < table.Columns.Length; index += direction)
+        {
+            var next = current with { Column = index };
+            if (!CanEdit(next))
+                continue;
+
+            Select(next);
+            return true;
+        }
+        return false;
+    }
+
+    private async Task Insert()
+    {
+        AcceptCell();
+        if (saving || (pageRows.Count > 0 && !await SaveRows([pageRows[current.Row]])))
+            return;
+
+        AddDraft(new DemoRow(new string?[table.Columns.Length], isNew: true));
+    }
+
+    private async Task Duplicate()
+    {
+        AcceptCell();
+        if (saving || pageRows.Count == 0)
+            return;
+        var source = pageRows[current.Row];
+        if (!await SaveRows([source]))
+            return;
+
+        var draft = new DemoRow(new string?[table.Columns.Length], isNew: true);
+        for (var column = 0; column < table.Columns.Length; column++)
+            if (!table.Columns[column].Generated)
+                draft.Set(column, source.Value(column));
+        AddDraft(draft);
+    }
+
+    private async Task DeleteRows()
+    {
+        AcceptCell();
+        if (saving || pageRows.Count == 0)
+            return;
+        var first = Math.Min(anchor.Row, current.Row);
+        var rows = pageRows.Skip(first).Take(Math.Abs(anchor.Row - current.Row) + 1).ToArray();
+        // Незаписаните нови редове още не са в базата и само се махат от таблицата.
+        var stored = rows.Where(row => !row.IsNew).ToArray();
+
+        saving = true;
+        try
+        {
+            if (stored.Length > 0 && !await (deleteLive?.Invoke(stored) ?? ConfirmDemoDelete(stored.Length)))
+            {
+                Report(Tr("Изтриването е отказано."));
+                return;
+            }
+            Remove(rows);
+            if (saveLive is null && !pageRows.Any(row => row.IsNew))
+                LoadPage(pageIndex);
+            Select(new Cell(Math.Clamp(first, 0, Math.Max(0, pageRows.Count - 1)), current.Column));
+            Report(Tr($"Изтрити редове: {rows.Length}"));
+        }
+        catch (Exception error) when (error is System.Data.Common.DbException or
+                                      InvalidOperationException or OperationCanceledException or FormatException)
+        {
+            if (error is PartialWriteException partial)
+            {
+                Remove(stored[..partial.Done]);
+                Select(new Cell(Math.Clamp(first, 0, pageRows.Count - 1), current.Column));
+            }
+            Report((error is PartialWriteException ? "" : Tr("Изтриването не успя: ")) + error.Message);
+        }
+        finally
+        {
+            saving = false;
+            FocusGrid();
+        }
+
+        void Remove(IEnumerable<DemoRow> removed)
+        {
+            foreach (var row in removed)
+            {
+                pageRows.Remove(row);
+                table.Rows.Remove(row);
+            }
+        }
+    }
+
+    private async Task<bool> ConfirmDemoDelete(int count) =>
+        TopLevel.GetTopLevel(this) is Window owner && await Ui.ConfirmAsync(owner, Tr("Изтриване на редове"),
+            Tr($"Да изтрия ли избраните редове ({count}) от примерната таблица {table.Name}?"), Tr("Изтрий"));
+
+    private void AddDraft(DemoRow draft)
+    {
+        pageRows.Add(draft);
+        FocusGrid();
+        Select(new Cell(pageRows.Count - 1, FirstEditable(isNew: true)));
+        Report(Tr("Нов ред · Enter за следващо поле или запис на последното, Esc за отмяна"));
+    }
+
+    private void StartEdit(string initial)
+    {
+        editing = current;
+        buffer = initial;
+        Refresh();
+    }
+
+    private string? Shown(DemoRow row, int column) =>
+        table.Columns[column].Numeric ? NumberText.Display(row.Value(column)) : row.Value(column);
+
+    private void OnDecimalSignChanged(string previousSeparator)
+    {
+        AcceptCell(previousSeparator);
+        Refresh();
+    }
+
+    private void AcceptCell(string? separator = null)
+    {
+        if (editing is not { } cell)
+            return;
+
+        pageRows[cell.Row].Set(cell.Column,
+            table.Columns[cell.Column].Numeric ? NumberText.Normalize(buffer, separator) : buffer);
+        StopEditing();
+        Report(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
+    }
+
+    private void StopEditing()
+    {
+        editing = null;
+        FocusGrid();
+        Refresh();
+    }
+
+    private void Cancel()
+    {
+        if (editing is not null)
+        {
+            StopEditing();
+            Report(Tr("Редакцията на клетката е отменена."));
+            return;
+        }
+
+        // При една клетка се отменя целият ред, а при по-голям избор само избраното.
+        var single = anchor == current;
+        var (first, last) = (Math.Min(anchor.Row, current.Row), Math.Max(anchor.Row, current.Row));
+        for (var row = last; row >= first; row--)
+        {
+            if (!single && !wholeRows)
+            {
+                for (var column = Math.Min(anchor.Column, current.Column); column <= Math.Max(anchor.Column, current.Column); column++)
+                    pageRows[row].Changes.Remove(column);
+            }
+            else if (pageRows[row].IsNew)
+                pageRows.RemoveAt(row);
+            else
+                pageRows[row].Changes.Clear();
+        }
+
+        var lastRow = Math.Max(0, pageRows.Count - 1);
+        anchor = anchor with { Row = Math.Min(anchor.Row, lastRow) };
+        current = current with { Row = Math.Min(current.Row, lastRow) };
+        Refresh();
+        Report(first == last ? Tr("Промените в реда са отменени.") : Tr("Промените в избора са отменени."));
+    }
+
+    /// <summary>Записът с Ctrl+S.</summary>
+    public Task SaveAsync() => readOnly || picking ? Task.CompletedTask : SaveCommand();
+
+    private async Task SaveCommand()
+    {
+        if (saving || pageRows.Count == 0)
+            return;
+        AcceptCell();
+        FocusGrid();
+        var rows = Enumerable.Range(Math.Min(anchor.Row, current.Row), Math.Abs(anchor.Row - current.Row) + 1)
+            .Select(index => pageRows[index]);
+        await SaveRows(rows);
+    }
+
+    private async Task<bool> SaveRows(IEnumerable<DemoRow> rows)
+    {
+        var pending = rows.Where(row => row.IsDirty).ToArray();
+        if (pending.Length == 0)
+            return true;
+
+        if (saveLive is not null)
+        {
+            saving = true;
+            try
+            {
+                if (!await saveLive(pending))
+                {
+                    Report(Tr("Записът е отказан. Промените остават незаписани."));
+                    return false;
+                }
+                Refresh();
+                Report(Tr($"Записани редове: {pending.Length} · Обнови за нов ред на подреждане"));
+                return true;
+            }
+            catch (Exception error) when (error is System.Data.Common.DbException or
+                                          InvalidOperationException or OperationCanceledException or FormatException)
+            {
+                Refresh();
+                Report((error is PartialWriteException ? "" : Tr("Записът не успя: ")) + error.Message);
+                return false;
+            }
+            finally
+            {
+                saving = false;
+            }
+        }
+
+        var inserted = pending.FirstOrDefault(row => row.IsNew);
+        var demoError = table.Save(pending, reject.IsChecked == true);
+        if (demoError is null && inserted is not null)
+        {
+            table.Rows.Add(inserted);
+            LoadPage(pageIndex, inserted);
+        }
+        else
+        {
+            Refresh();
+        }
+        Report(demoError ?? Tr($"Записани редове: {pending.Length}"));
+        return demoError is null;
+    }
+
+    private void SetNull()
+    {
+        if (saving || pageRows.Count == 0)
+            return;
+        AcceptCell();
+        FocusGrid();
+        var columns = (wholeRows
+                ? Enumerable.Range(0, table.Columns.Length).Where(index => !table.Columns[index].Generated && !primary[index])
+                : Enumerable.Range(Math.Min(anchor.Column, current.Column), Math.Abs(anchor.Column - current.Column) + 1))
+            .ToArray();
+
+        foreach (var index in columns)
+        {
+            if (table.Columns[index] is { } column && (!column.Nullable || column.Generated || primary[index]))
+            {
+                Report(Tr($"Колоната {column.Name} не допуска NULL. Изборът е запазен без промени."));
+                return;
+            }
+        }
+
+        for (var row = Math.Min(anchor.Row, current.Row); row <= Math.Max(anchor.Row, current.Row); row++)
+            foreach (var column in columns)
+                pageRows[row].Set(column, null);
+
+        Refresh();
+        Report(Tr("Зададено NULL в избраните клетки · „Запиши“ за целия избор, Esc за отмяна"));
+    }
+
+    private bool CanPick(Cell cell) => CanEdit(cell) && CellPicker.Supports(table.Columns[cell.Column]);
+
+    /// <summary>Отваря календара или списъка под клетката. Избраното е незаписана промяна, както при писане.</summary>
+    private void OpenPicker(Cell cell)
+    {
+        if (saving || picking || !CanPick(cell) ||
+            grid.GetVisualDescendants().OfType<RowView>().FirstOrDefault(view => view.Index == cell.Row)?.CellAt(cell.Column) is not { } place)
+            return;
+        var row = pageRows[cell.Row];
+        var column = table.Columns[cell.Column];
+        // SQLite може да пази датата и като брой секунди или дни. Текст на нейно място би я развалил.
+        if (column.Date != DateKind.None && double.TryParse(row.Value(cell.Column), System.Globalization.CultureInfo.InvariantCulture, out _))
+        {
+            Report(Tr($"Датата в {column.Name} е записана като число и се променя само с писане."));
+            return;
+        }
+        var value = editing != cell ? row.Value(cell.Column) : column.Numeric ? NumberText.Normalize(buffer) : buffer;
+        var picker = CellPicker.Create(column, value, chosen =>
+        {
+            if (!pageRows.Contains(row))
+                return;
+            editing = null;
+            row.Set(cell.Column, chosen);
+            Refresh();
+            Report(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
+        });
+        picker.Closed += (_, _) =>
+        {
+            picking = false;
+            if (editing is not null && grid.GetVisualDescendants().OfType<TextBox>().FirstOrDefault() is { } editor)
+                editor.Focus();
+            else
+                FocusGrid();
+        };
+        picking = true;
+        picker.ShowAt(place);
+    }
+
+    private void OpenLongEditor()
+    {
+        AcceptCell();
+        var cell = current;
+        var editor = new TextBox
+        {
+            Text = pageRows[cell.Row].Value(cell.Column),
+            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            MinHeight = 120, VerticalAlignment = VerticalAlignment.Stretch
+        };
+        var dialog = new Window
+        {
+            Title = table.Columns[cell.Column].Name, Width = 560, Height = 320,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var apply = Ui.Button(Tr("Приложи"), primary: true);
+        var cancel = Ui.Button(Tr("Отказ"));
+        cancel.IsCancel = true;
+        var buttons = Ui.Row(cancel, apply);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        buttons.Margin = new Thickness(0, 10, 0, 0);
+        apply.Click += (_, _) => dialog.Close(true);
+        cancel.Click += (_, _) => dialog.Close(false);
+        var layout = new DockPanel { Margin = new Thickness(14) };
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        layout.Children.Add(buttons);
+        layout.Children.Add(editor);
+        dialog.Content = layout;
+        dialog.Opened += (_, _) => editor.Focus();
+        _ = FinishLongEdit();
+
+        async Task FinishLongEdit()
+        {
+            if (TopLevel.GetTopLevel(this) is Window window && await dialog.ShowDialog<bool>(window))
+            {
+                pageRows[cell.Row].Set(cell.Column, editor.Text ?? "");
+                Refresh();
+                Report(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
+            }
+            FocusGrid();
+        }
+    }
+
+    private void OnGridPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (!e.GetCurrentPoint(grid).Properties.IsLeftButtonPressed)
+        {
+            StopDragging();
+            return;
+        }
+        if (saving || !dragging || GridScroll is not { } viewer)
+            return;
+
+        // Натиснатата клетка държи мишката, затова редът и колоната се намират по мястото на показалеца.
+        dragPoint = e.GetPosition(viewer);
+        var before = current;
+        ExtendTo(viewer, dragPoint);
+        // Ако клетката излезе от екрана при превъртане, мишката трябва да остане при таблицата.
+        if (current != before)
+            e.Pointer.Capture(grid);
+        dragScroll.IsEnabled = !new Rect(viewer.Viewport).Contains(dragPoint);
+    }
+
+    private void StopDragging()
+    {
+        dragging = false;
+        dragScroll.Stop();
+    }
+
+    private void ExtendTo(ScrollViewer viewer, Point point)
+    {
+        if (pageRows.Count == 0)
+            return;
+        var (width, height) = (viewer.Viewport.Width, viewer.Viewport.Height);
+
+        // Извън таблицата изборът продължава с превъртане, по-бързо при по-голямо отдалечаване.
+        int? end = null;
+        var outside = point.Y < 0 ? point.Y : point.Y > height ? point.Y - height : 0;
+        if (outside != 0)
+        {
+            var step = Math.Sign(outside) * (24 + Math.Abs(outside));
+            var y = Math.Clamp(viewer.Offset.Y + step, 0, Math.Max(0, viewer.Extent.Height - height));
+            if (y == viewer.Offset.Y)
+                end = outside < 0 ? 0 : pageRows.Count - 1;
+            else
+            {
+                viewer.Offset = new Vector(viewer.Offset.X, y);
+                viewer.UpdateLayout();
+            }
+        }
+        var inside = Math.Clamp(point.Y, 0, Math.Max(0, height - 1));
+        var row = end ?? grid.GetRealizedContainers()
+            .Where(item => item.IsVisible && item.TranslatePoint(default, viewer) is { } top &&
+                inside >= top.Y && inside < top.Y + item.Bounds.Height)
+            .Select(grid.IndexFromContainer).FirstOrDefault(pageRows.Count - 1);
+        row = Math.Clamp(row, 0, pageRows.Count - 1);
+
+        var column = 0;
+        if (!wholeRows)
+            for (var right = NumberWidth + widths[0] - viewer.Offset.X;
+                 column < widths.Length - 1 && Math.Clamp(point.X, 0, width) >= right; right += widths[column])
+                column++;
+
+        var cell = new Cell(row, column);
+        if (cell != current)
+            Select(cell, extend: true, rows: wholeRows, scroll: false);
+        if (end is not null)
+            grid.ScrollIntoView(row);
+        if (!wholeRows && (point.X < 0 || point.X > width))
+            ShowColumn(column);
+    }
+
+    private sealed class RowView : Border
+    {
+        private readonly TableEditor owner;
+        private readonly DemoRow row;
+        private readonly Border[] cells;
+        private readonly Grid columns;
+
+        public Border CellAt(int column) => cells[column + 1];
+
+        // Не взима фокуса, за да продължат клавишите да работят в таблицата.
+        private Button PickerButton(int column)
+        {
+            var label = owner.table.Columns[column].Date != DateKind.None ? Tr("Избери от календара") : Tr("Избери от списъка");
+            var button = Ui.IconButton(Ui.Icons.Down, label, 10);
+            ToolTip.SetTip(button, label + " · F4");
+            button.MinHeight = 0;
+            button.Padding = new Thickness(5, 0);
+            button.VerticalAlignment = VerticalAlignment.Stretch;
+            button.Focusable = false;
+            button.Click += (_, _) => owner.OpenPicker(new Cell(Index, column));
+            return button;
+        }
+
+        public void ApplyWidths() => owner.ApplyWidths(columns);
+
+        public RowView(TableEditor owner, DemoRow row)
+        {
+            this.owner = owner;
+            this.row = row;
+            var content = owner.CreateColumns();
+            Child = content;
+            columns = content;
+            cells = new Border[owner.table.Columns.Length + 1];
+            for (var i = 0; i < cells.Length; i++)
+            {
+                var column = i - 1;
+                var cell = new Border
+                {
+                    Tag = column,
+                    BorderThickness = new Thickness(0, 0, 1, 1),
+                    BorderBrush = new SolidColorBrush(Color.FromArgb(32, 132, 145, 161))
+                };
+                cells[i] = cell;
+                Grid.SetColumn(cell, i);
+                content.Children.Add(cell);
+                cell.PointerPressed += (_, e) =>
+                {
+                    if (owner.saving || e.Source is TextBox || Index < 0 || !e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed)
+                        return;
+                    owner.AcceptCell();
+                    owner.FocusGrid();
+                    owner.dragging = true;
+                    owner.Select(new Cell(Index, column < 0 ? 0 : column),
+                        e.KeyModifiers.HasFlag(KeyModifiers.Shift), rows: column < 0, scroll: false);
+                    e.Handled = true;
+                };
+                cell.DoubleTapped += (_, e) =>
+                {
+                    if (owner.saving || column < 0 || Index < 0 || !owner.CanEdit(new Cell(Index, column)))
+                        return;
+                    owner.Select(new Cell(Index, column), scroll: false);
+                    if (owner.table.Columns[column].Multiline)
+                        owner.OpenLongEditor();
+                    else if (owner.editing is null)
+                        owner.StartEdit(owner.Shown(row, column) ?? "");
+                    e.Handled = true;
+                };
+            }
+            AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(Paint);
+        }
+
+        public int Index => this.GetVisualAncestors().OfType<ListBoxItem>().FirstOrDefault() is { } item
+            ? owner.grid.IndexFromContainer(item) : -1;
+
+        public void Paint()
+        {
+            var index = Index;
+            if (index < 0 || index >= owner.pageRows.Count || !ReferenceEquals(row, owner.pageRows[index]))
+                return;
+
+            ApplyWidths();
+            for (int i = 0; i < cells.Length; i++)
+            {
+                var column = i - 1;
+                var cell = cells[i];
+                var position = new Cell(index, column);
+                var active = position == owner.current;
+                var selected = column < 0
+                    ? owner.wholeRows && Between(index, owner.anchor.Row, owner.current.Row)
+                    : owner.Includes(position);
+                var changed = column >= 0 && row.Changes.ContainsKey(column);
+                cell.Background = active ? Active : selected ? Selected : changed ? Changed : (index % 2 == 0 ? Stripe : Brushes.Transparent);
+                if (column >= 0 && position == owner.editing)
+                {
+                    if (cell.Child is TextBox)
+                        continue;
+
+                    var editor = new TextBox
+                    {
+                        Text = owner.buffer, MinHeight = 0, Padding = new Thickness(5, 0),
+                        VerticalContentAlignment = VerticalAlignment.Center, FontSize = Ui.TextSize,
+                        VerticalAlignment = VerticalAlignment.Stretch, CornerRadius = new CornerRadius(0),
+                        TextAlignment = owner.AlignsRight(column) ? TextAlignment.Right : TextAlignment.Left
+                    };
+                    if (owner.CanPick(position))
+                        editor.InnerRightContent = PickerButton(column);
+                    editor.PropertyChanged += (_, change) =>
+                    {
+                        if (change.Property == TextBox.TextProperty && owner.editing == position)
+                            owner.buffer = editor.Text ?? "";
+                    };
+                    cell.Child = editor;
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (editor.IsAttachedToVisualTree() && owner.editing == position)
+                        {
+                            editor.Focus();
+                            editor.CaretIndex = editor.Text?.Length ?? 0;
+                        }
+                    });
+                    continue;
+                }
+
+                var value = column < 0 ? (row.IsNew ? "+" : (owner.liveOffset + owner.pageIndex * owner.pageSize + index + 1).ToString()) : owner.Shown(row, column);
+                var unset = column >= 0 && row.IsNew && !row.Changes.ContainsKey(column);
+                var dirty = column < 0 ? row.IsDirty : row.Changes.ContainsKey(column);
+                var text = cell.Child as TextBlock ?? new TextBlock
+                {
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 0),
+                    TextTrimming = TextTrimming.CharacterEllipsis, FontSize = Ui.TextSize,
+                    TextAlignment = column < 0 || owner.AlignsRight(column) ? TextAlignment.Right : TextAlignment.Left
+                };
+                text.Text = unset ? "—" : value is null ? "NULL" : value.Length == 0 ? "\"\"" :
+                    value == "NULL" ? "\"NULL\"" : value.Replace('\n', ' ').Replace('\r', ' ');
+                text.FontStyle = unset || value is null ? FontStyle.Italic : FontStyle.Normal;
+                text.Opacity = unset || value is null || column < 0 ? 0.65 : 1;
+                text.FontWeight = dirty ? FontWeight.Bold : FontWeight.Normal;
+                if (active && column >= 0 && owner.CanPick(position))
+                {
+                    var arrow = PickerButton(column);
+                    Grid.SetColumn(arrow, 1);
+                    cell.Child = null;
+                    cell.Child = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { text, arrow } };
+                }
+                else if (cell.Child != text)
+                    cell.Child = text;
+            }
+        }
+
+        private static readonly IBrush Active = new SolidColorBrush(Color.FromArgb(114, 55, 144, 222));
+        private static readonly IBrush Selected = new SolidColorBrush(Color.FromArgb(61, 55, 144, 222));
+        private static readonly IBrush Changed = new SolidColorBrush(Color.FromArgb(56, 240, 180, 92));
+        private static readonly IBrush Stripe = new SolidColorBrush(Color.FromArgb(13, 118, 137, 161));
+    }
+}

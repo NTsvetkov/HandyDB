@@ -1,0 +1,103 @@
+# Временни синтетични бази за автоматичните тестове. Данните са в паметта и изчезват при спиране.
+name: handy-db-test
+services:
+  mariadb:
+    image: mariadb:11.4
+    environment:
+      MARIADB_ROOT_PASSWORD: handy-test-root
+    ports:
+      - "127.0.0.1:33318:3306"
+    tmpfs:
+      - /var/lib/mysql
+    volumes:
+      - ./db/edit-demo.sql:/docker-entrypoint-initdb.d/10-edit-demo.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: handy-test-root
+    ports:
+      - "127.0.0.1:33319:3306"
+    tmpfs:
+      - /var/lib/mysql
+    volumes:
+      - ./db/edit-demo.sql:/docker-entrypoint-initdb.d/10-edit-demo.sql:ro
+    healthcheck:
+      # TCP проверката минава чак след края на началното зареждане.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-phandy-test-root", "--silent"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: handy-test-root
+    ports:
+      - "127.0.0.1:33321:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    volumes:
+      - ./db/postgres-demo.sql:/docker-entrypoint-initdb.d/10-demo.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  # Изданието Developer е безплатно, но само за разработка и проби. С пускането се приема лицензът на Microsoft.
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: Handy-Test-Admin1
+    ports:
+      - "127.0.0.1:33323:1433"
+    volumes:
+      - ./db/sqlserver-demo.sql:/demo.sql:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          q="/opt/mssql-tools18/bin/sqlcmd -C -b -S 127.0.0.1 -U sa -P $$MSSQL_SA_PASSWORD";
+          $$q -d shop_demo -Q "SELECT TOP 1 1 FROM products" || $$q -i /demo.sql
+      interval: 3s
+      timeout: 60s
+      retries: 40
+
+  firebird:
+    image: firebirdsql/firebird:5.0.3
+    environment:
+      FIREBIRD_ROOT_PASSWORD: handy-test-root
+      FIREBIRD_USER: handy_editor
+      FIREBIRD_PASSWORD: handy-edit-demo
+      FIREBIRD_DATABASE: handy_demo.fdb
+      FIREBIRD_DATABASE_DEFAULT_CHARSET: UTF8
+    ports:
+      - "127.0.0.1:33325:3050"
+    tmpfs:
+      - /var/lib/firebird/data
+    volumes:
+      - ./db/firebird-demo.sql:/docker-entrypoint-initdb.d/10-demo.sql:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/3050"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+  # По-старите програми са още с Firebird 2.5. Базата в него е без кодировка и я създава самият тест.
+  firebird25:
+    image: jacobalberty/firebird:2.5-ss
+    environment:
+      ISC_PASSWORD: masterkey
+    ports:
+      - "127.0.0.1:33326:3050"
+    tmpfs:
+      - /firebird/data
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/127.0.0.1/3050"]
+      interval: 2s
+      timeout: 3s
+      retries: 45

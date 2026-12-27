@@ -1,0 +1,43 @@
+namespace HandyDb.Tests;
+
+public sealed class SqlFileTests
+{
+    [Fact]
+    public void Reads_foreign_dumps_and_refuses_to_leave_the_chosen_database()
+    {
+        var file = Scan("""
+            /*M!999999\- enable the sandbox mode */
+            -- MariaDB dump; не е команда
+            /*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
+            DROP TABLE IF EXISTS `a;b`;
+            CREATE TABLE `a;b` (`x` text COMMENT 'it''s; \'ok\''); # край
+            INSERT INTO `a;b` VALUES ('-- ; \\'),(' /* ');
+            DELIMITER ;;
+            /*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER `t` BEFORE INSERT ON `a;b` FOR EACH ROW BEGIN SET @a = 1; END */;;
+            DELIMITER ;
+            /*!50001 CREATE ALGORITHM=UNDEFINED */
+            /*!50013 DEFINER=`root`@`localhost` SQL SECURITY DEFINER */
+            /*!50001 VIEW `v` AS select 1 AS `x` */;
+            """);
+        Assert.Equal(["TABLE a;b", "TRIGGER t", "VIEW v"], file.Objects.Select(item => $"{item.Created} {item.Name}"));
+        Assert.Equal(6, file.Statements);
+
+        foreach (var sql in new[] { "USE other;", "DROP DATABASE x;", "DROP TABLE a, b;", "INSERT INTO other.t VALUES (1);", "SET GLOBAL x = 1;",
+            "ALTER TABLE a RENAME other.a;", "DELETE FROM a;", "CREATE TABLE a (x int)", "INSERT INTO a VALUES ('край", SqlFile.Header + "\nCREATE TABLE a (x int);" })
+            Assert.Throws<FormatException>(() => Scan(sql));
+    }
+
+    private static SqlFile Scan(string sql)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(path, sql);
+            return SqlFile.Scan(path, new Progress<TransferProgress>(), default);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+}

@@ -1,0 +1,18 @@
+name: handy-db-edit-demo
+services:
+  mariadb:
+    image: mariadb:11.4
+    environment:
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    ports:
+      - "127.0.0.1:33317:3306"
+    volumes:
+      - edit-data:/var/lib/mysql
+      - ./db/edit-demo.sql:/docker-entrypoint-initdb.d/10-edit-demo.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+volumes:
+  edit-data:
