@@ -144,27 +144,30 @@ internal abstract class ObjectListView<T> : UserControl, IObjectList, ISearches 
         Tools.Children.Insert(1, button);
     }
 
-    /// <summary>Ред в менюто и клавиш Delete за избраното. Самото изтриване се потвърждава в отделен прозорец.</summary>
-    protected void AddDrop(string label, Action<T[]> drop)
+    /// <summary>Менюто се прави при всяко отваряне според избраното.</summary>
+    protected void AddMenu(Func<T[], IReadOnlyList<Control>> items)
     {
-        var item = new MenuItem { Header = label, InputGesture = new KeyGesture(Key.Delete) };
-        item.Click += (_, _) => Drop();
-        Ui.RequireWrites(item, Browser);
-        List.ContextMenu!.Items.Add(new Separator());
-        List.ContextMenu.Items.Add(item);
+        var menu = List.ContextMenu = new ContextMenu();
+        menu.Opening += (_, e) =>
+        {
+            menu.Items.Clear();
+            foreach (var item in items(Selected()))
+                menu.Items.Add(item);
+            e.Cancel = menu.Items.Count == 0;
+        };
+    }
+
+    /// <summary>Клавиш Delete за избраното. Самото изтриване се потвърждава в отделен прозорец.</summary>
+    protected void AddDrop(Action<T[]> drop)
+    {
         List.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Delete || e.KeyModifiers != KeyModifiers.None)
                 return;
             e.Handled = true;
-            Drop();
-        };
-
-        void Drop()
-        {
             if (Selected() is { Length: > 0 } selected)
                 drop(selected);
-        }
+        };
     }
 
     public void Stop() => loading?.Cancel();

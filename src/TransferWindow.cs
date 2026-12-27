@@ -214,11 +214,11 @@ internal sealed class DuplicateWindow : TransferWindow
 
 internal sealed class BackupWindow : TransferWindow
 {
-    public BackupWindow(SqlBrowser browser, string schema, string? table)
-        : base(browser, Tr($"Копие на {table ?? (browser.SingleDatabase ? browser.Title(schema) : schema)}"), Tr("Избери файл и започни…"))
+    /// <param name="names">Null прави копие на цялата база или схема.</param>
+    public BackupWindow(SqlBrowser browser, string schema, string[]? names)
+        : base(browser, Tr($"Копие на {Chosen(names) ?? (browser.SingleDatabase ? browser.Title(schema) : schema)}"), Tr("Избери файл и започни…"))
     {
-        string[]? names = table is null ? null : [table];
-        Body.Children.Add(Line($"{browser.Name} / {(browser.SingleDatabase ? browser.Title(schema) : schema)}{(table is null ? "" : " / " + table)}"));
+        Body.Children.Add(Line($"{browser.Name} / {(browser.SingleDatabase ? browser.Title(schema) : schema)}{(names is null ? "" : " / " + string.Join(", ", names))}"));
         Opened += async (_, _) =>
         {
             BackupPlan? plan = null;
@@ -231,7 +231,7 @@ internal sealed class BackupWindow : TransferWindow
             Say("");
             var routines = plan.Functions.Count + plan.Procedures.Count;
             Body.Children.Add(Line(Tr($"Ще влязат: таблици {plan.Tables.Count:N0}{(browser.SingleDatabase ? "" : Tr($" (данни около {MySqlBrowser.Size(plan.Bytes)})"))}, изгледи {plan.Views.Count:N0}, " +
-                $"тригери {plan.Triggers.Count:N0}") + (table is null && browser is not SqliteBrowser ? Tr($", процедури и функции {routines:N0}") : "") +
+                $"тригери {plan.Triggers.Count:N0}") + (names is null && browser is not SqliteBrowser ? Tr($", процедури и функции {routines:N0}") : "") +
                 Tr(". Файлът може да е по-голям от данните в базата.")));
             foreach (var note in plan.Notes)
                 Body.Children.Add(Line(note, warning: true));
@@ -247,6 +247,8 @@ internal sealed class BackupWindow : TransferWindow
             Start.IsEnabled = true;
         };
     }
+
+    private static string? Chosen(string[]? names) => names switch { null => null, [var only] => only, _ => Tr($"{names.Length:N0} таблици") };
 }
 
 internal sealed class RestoreWindow : TransferWindow

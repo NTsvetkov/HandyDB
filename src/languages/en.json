@@ -641,6 +641,8 @@
   "Структура на таблицата": "Table structure",
   "Смени типа (MyISAM / InnoDB)…": "Change type (MyISAM / InnoDB)…",
   "Копие на таблицата в .sql…": "Copy table to .sql…",
+  "Копие на избраните в .sql…": "Copy selected to .sql…",
+  "Изтрий избраните…": "Delete selected…",
   "Редактирай връзката": "Edit connection",
   "Активна връзка · Esc я затваря": "Active connection · Esc closes it",
   "Двоен клик или Enter за свързване": "Double-click or press Enter to connect",

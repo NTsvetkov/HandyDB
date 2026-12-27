@@ -13,16 +13,16 @@ internal sealed class DatabaseListView : ObjectListView<DatabaseSummary>
     /// <summary>Връзката от дървото.</summary>
     public override SqlBrowser Browser { get; }
 
-    public DatabaseListView(SqlBrowser browser, Func<IEnumerable<string>> names, Action<string> open, Action create, Action<string> drop)
+    public DatabaseListView(SqlBrowser browser, Func<IEnumerable<string>> names, Action<string> open, Action create, Action<string> drop,
+        Func<string, IReadOnlyList<Control>> menu)
         : base(Tr("Търси база"), Tr("Двоен клик отваря базата" + " · влачи я върху връзка в дървото, за да я копираш"),
             browser.Name, browser.AllowWrites, Ui.Icons.Database, SelectionMode.Single, Columns(browser))
     {
         Browser = browser;
         this.names = names;
         this.open = open;
-        List.ContextMenu = new ContextMenu();
-        List.ContextMenu.Opening += (_, e) => e.Cancel = Selected().Length == 0;
-        AddDrop(Tr("Изтрий базата…"), items => drop(items[0].Name));
+        AddMenu(items => items is [var item] ? menu(item.Name) : []);
+        AddDrop(items => drop(items[0].Name));
         AddCreate(Tr("Нова база"), create);
         DraggedTables.StartFrom(List, pressed => ItemAt(pressed) is { } item ? new DraggedTables(browser, item.Name, null) : null);
         if (browser is MySqlBrowser)

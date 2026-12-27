@@ -14,7 +14,8 @@ internal sealed class TableListView : ObjectListView<SqlTableSummary>
     public SqlSchema Schema { get; }
     public override SqlBrowser Browser => Schema.Browser;
 
-    public TableListView(SqlSchema schema, Action<SqlTable> open, Action<SqlTable> openStructure, Action<SqlSchema> create, Action<SqlSchema, string[]> drop)
+    public TableListView(SqlSchema schema, Action<SqlTable> open, Action<SqlSchema> create, Action<SqlSchema, string[]> drop,
+        Func<SqlSchema, SqlTable[], IReadOnlyList<Control>> menu)
         : base(Tr("Търси таблица"), schema.Browser switch
         {
             MySqlBrowser => Tr("Ctrl или Shift избира няколко · влачи ги върху база в дървото, за да ги копираш"),
@@ -25,21 +26,8 @@ internal sealed class TableListView : ObjectListView<SqlTableSummary>
     {
         Schema = schema;
         this.open = open;
-        var openItem = new MenuItem { Header = Tr("Отвори") };
-        openItem.Click += (_, _) => OpenSelected();
-        var structure = new MenuItem { Header = Tr("Структура на таблицата") };
-        structure.Click += (_, _) =>
-        {
-            if (Selected() is [var item])
-                openStructure(item.Table);
-        };
-        List.ContextMenu = new ContextMenu { Items = { openItem, structure } };
-        AddDrop(Tr("Изтрий…"), items => drop(schema, items.Select(item => item.Table.Name).ToArray()));
-        List.ContextMenu.Opening += (_, e) =>
-        {
-            e.Cancel = Selected().Length == 0;
-            openItem.IsEnabled = structure.IsEnabled = Selected().Length == 1;
-        };
+        AddMenu(items => menu(schema, items.Select(item => item.Table).ToArray()));
+        AddDrop(items => drop(schema, items.Select(item => item.Table.Name).ToArray()));
 
         List.AddHandler(PointerPressedEvent, (_, e) =>
         {

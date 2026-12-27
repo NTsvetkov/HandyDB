@@ -105,7 +105,7 @@ internal sealed record NavigationNode(string Label, DemoTable? Table = null, Nav
     public override string ToString() => Label;
 }
 
-internal sealed class MainWindow : Window
+internal sealed partial class MainWindow : Window
 {
     private readonly TabControl tabs;
     private sealed record TabTitle(string Name, string Database, TextBlock Text, Func<Task> Close);
@@ -260,144 +260,11 @@ internal sealed class MainWindow : Window
                 Text = node.Label, TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            if (SchemaOf(node) is { } target)
+            if (ObjectMenu(node) is { Count: > 0 } items)
             {
-                var query = new MenuItem { Header = Tr("Нов SQL таб") };
-                query.Click += (_, _) => OpenQuery(target);
-                label.ContextMenu = new ContextMenu { Items = { query } };
-                if (node.SqlSchema is { } schema)
-                {
-                    var list = new MenuItem { Header = Tr("Списък с таблиците") };
-                    list.Click += (_, _) => OpenList(schema);
-                    label.ContextMenu.Items.Insert(0, list);
-                }
-                if (node.SqlSchema is { } place)
-                {
-                    var table = new MenuItem { Header = Tr("Нова таблица…") };
-                    Ui.RequireWrites(table, place.Browser);
-                    table.Click += (_, _) => CreateTable(place);
-                    label.ContextMenu.Items.Add(table);
-                    foreach (var kind in place.Browser.RoutineKinds)
-                        label.ContextMenu.Items.Add(NewItem(place, kind));
-                }
-                if (node.SqlSchema is { Browser: MySqlBrowser owner } database)
-                {
-                    var collation = new MenuItem { Header = Tr("Кодировка на базата…"), IsEnabled = owner.AllowWrites };
-                    ToolTip.SetTip(collation, owner.AllowWrites ? null
-                        : owner.NoWrites);
-                    ToolTip.SetShowOnDisabled(collation, true);
-                    collation.Click += async (_, _) => await ChangeDatabaseAsync(database);
-                    label.ContextMenu.Items.Add(collation);
-                    label.ContextMenu.Items.Add(DuplicateItem(Tr("Дублирай базата…"), owner, database.Name));
-                    label.ContextMenu.Items.Add(new Separator());
-                    label.ContextMenu.Items.Add(BackupItem(Tr("Копие на базата в .sql…"), owner, database.Name, null));
-                    label.ContextMenu.Items.Add(RestoreItem(owner, database.Name));
-                    label.ContextMenu.Items.Add(new Separator());
-                    label.ContextMenu.Items.Add(AccessItem(owner, database.Name, null));
-                    label.ContextMenu.Items.Add(new Separator());
-                    label.ContextMenu.Items.Add(DropItem(Tr("Изтрий базата…"), owner, database.Name, null));
-                }
-                else if (node.SqlSchema is { Browser: SqliteBrowser file })
-                {
-                    var duplicate = new MenuItem { Header = file is AccessBrowser ? Tr("Запази като SQLite…") : Tr("Дублирай в нов файл…") };
-                    duplicate.Click += async (_, _) => await DuplicateFileAsync(file);
-                    label.ContextMenu.Items.Add(duplicate);
-                    label.ContextMenu.Items.Add(new Separator());
-                    label.ContextMenu.Items.Add(BackupItem(Tr("Копие на базата в .sql…"), file, SqliteBrowser.Main, null));
-                    label.ContextMenu.Items.Add(RestoreItem(file, SqliteBrowser.Main));
-                }
-                else if (node.SqlSchema is { Browser: FirebirdBrowser firebird } only)
-                {
-                    var duplicate = new MenuItem { Header = Tr("Дублирай в нов файл…") };
-                    Ui.RequireWrites(duplicate, firebird);
-                    duplicate.Click += (_, _) => ShowTransfer(new DuplicateWindow(firebird, only.Name));
-                    label.ContextMenu.Items.Add(duplicate);
-                    label.ContextMenu.Items.Add(new Separator());
-                    label.ContextMenu.Items.Add(BackupItem(Tr("Копие на базата в .sql…"), firebird, only.Name, null));
-                    label.ContextMenu.Items.Add(RestoreItem(firebird, only.Name));
-                }
-                else if (node.SqlSchema is { } inside)
-                {
-                    label.ContextMenu.Items.Add(DuplicateItem(Tr("Дублирай схемата…"), inside.Browser, inside.Name));
-                    label.ContextMenu.Items.Add(new Separator());
-                    label.ContextMenu.Items.Add(BackupItem(Tr("Копие на схемата в .sql…"), inside.Browser, inside.Name, null));
-                    label.ContextMenu.Items.Add(new Separator());
-                    label.ContextMenu.Items.Add(AccessItem(inside.Browser, inside.Name, null));
-                    label.ContextMenu.Items.Add(new Separator());
-                    label.ContextMenu.Items.Add(DropItem(Tr("Изтрий схемата…"), inside.Browser, inside.Name, null));
-                }
-                if (node.Routine is { } routine)
-                {
-                    var code = new MenuItem { Header = Tr("Код на ") + routine.Kind switch
-                        { RoutineKind.View => Tr("изгледа"), RoutineKind.Trigger => Tr("тригера"), RoutineKind.Procedure => Tr("процедурата"), _ => Tr("функцията") } };
-                    code.Click += (_, _) => OpenRoutine(routine);
-                    label.ContextMenu.Items.Insert(0, code);
-                    if (routine.Kind is RoutineKind.Procedure or RoutineKind.Function)
-                    {
-                        var call = new MenuItem { Header = Tr("Пусни…") };
-                        call.Click += (_, _) => ShowTransfer(new CallWindow(routine));
-                        Ui.RequireWrites(call, routine.Browser);
-                        label.ContextMenu.Items.Insert(1, call);
-                    }
-                    if (routine.Kind != RoutineKind.View)
-                    {
-                        var drop = new MenuItem { Header = Tr("Изтрий…"), InputGesture = new KeyGesture(Key.Delete) };
-                        drop.Click += async (_, _) => await DropRoutineAsync(routine);
-                        Ui.RequireWrites(drop, routine.Browser);
-                        label.ContextMenu.Items.Add(new Separator());
-                        label.ContextMenu.Items.Add(drop);
-                    }
-                }
-                if (node.Group is { } group)
-                    label.ContextMenu.Items.Insert(0, NewItem(group.Schema, group.Kind));
-                if (node.LiveTable is { } any && node.Routine is null)
-                {
-                    var structure = new MenuItem { Header = Tr("Структура на таблицата") };
-                    structure.Click += (_, _) => OpenStructure(any);
-                    label.ContextMenu.Items.Add(structure);
-                }
-                if (node.LiveTable is { Browser: MySqlBrowser } live && node.Routine is null)
-                {
-                    var engine = new MenuItem { Header = Tr("Смени типа (MyISAM / InnoDB)…"), IsEnabled = live.Browser.AllowWrites };
-                    ToolTip.SetTip(engine, live.Browser.AllowWrites ? null
-                        : live.Browser.NoWrites);
-                    ToolTip.SetShowOnDisabled(engine, true);
-                    engine.Click += async (_, _) => await ChangeEngineAsync(live);
-                    label.ContextMenu.Items.Add(engine);
-                }
-                if (node.LiveTable is { } last)
-                {
-                    if (last.Browser.HasUsers)
-                        label.ContextMenu.Items.Add(AccessItem(last.Browser, last.Schema, last.Name));
-                    label.ContextMenu.Items.Add(new Separator());
-                    label.ContextMenu.Items.Add(BackupItem(Tr("Копие на таблицата в .sql…"), last.Browser, last.Schema, last.Name));
-                    label.ContextMenu.Items.Add(new Separator());
-                    label.ContextMenu.Items.Add(DropItem(Tr("Изтрий…"), last.Browser, last.Schema, [last.Name]));
-                }
-            }
-            if (node.Database is { } server)
-            {
-                var query = new MenuItem { Header = Tr("Нов SQL таб") };
-                query.Click += (_, _) => OpenQuery(new SqlSchema(server, server.QuerySchema("public")));
-                label.ContextMenu = new ContextMenu { Items = { query } };
-            }
-            if (node.Database is SqlServerBrowser sqlServer)
-                foreach (var item in new Control[] {
-                    SchemaItem(sqlServer, node), DuplicateItem(Tr("Дублирай базата…"), sqlServer.Connection, node.Label), new Separator(),
-                    BackupItem(Tr("Копие на базата в .sql…"), sqlServer.Connection, node.Label, null), RestoreItem(sqlServer.Connection, node.Label), new Separator(),
-                    AccessItem(sqlServer.Connection, node.Label, null), new Separator(),
-                    DropItem(Tr("Изтрий базата…"), sqlServer.Connection, node.Label, null)
-                })
-                    label.ContextMenu!.Items.Add(item);
-            if (node.Database is PostgresBrowser postgres)
-            {
-                var schema = SchemaItem(postgres, node);
-                foreach (var item in new Control[]
-                    {
-                        schema, DuplicateItem(Tr("Дублирай базата…"), postgres.Connection, node.Label), new Separator(), BackupItem(Tr("Копие на базата в .sql…"), postgres.Connection, node.Label, null), RestoreItem(postgres.Connection, node.Label),
-                        new Separator(), AccessItem(postgres.Connection, node.Label, null), new Separator(), DropItem(Tr("Изтрий базата…"), postgres.Connection, node.Label, null)
-                    })
-                    label.ContextMenu!.Items.Add(item);
+                label.ContextMenu = new ContextMenu();
+                foreach (var item in items)
+                    label.ContextMenu.Items.Add(item);
             }
             if (node.Profile is not { } profile)
             {
@@ -478,63 +345,6 @@ internal sealed class MainWindow : Window
                 row.ContextMenu!.Items.Insert(2, users);
             }
             return row;
-        }
-
-        MenuItem NewItem(SqlSchema place, RoutineKind kind)
-        {
-            var item = new MenuItem { Header = kind switch
-                { RoutineKind.View => Tr("Нов изглед…"), RoutineKind.Trigger => Tr("Нов тригер…"), RoutineKind.Procedure => Tr("Нова процедура…"), _ => Tr("Нова функция…") } };
-            Ui.RequireWrites(item, place.Browser);
-            item.Click += (_, _) => CreateRoutine(place, kind);
-            return item;
-        }
-
-        MenuItem SchemaItem(SqlBrowser browser, NavigationNode database)
-        {
-            var item = new MenuItem { Header = Tr("Нова схема…") };
-            Ui.RequireWrites(item, browser);
-            item.Click += async (_, _) => await CreateSchemaAsync(browser, database);
-            return item;
-        }
-
-        MenuItem BackupItem(string header, SqlBrowser browser, string schema, string? table)
-        {
-            var item = new MenuItem { Header = header };
-            item.Click += (_, _) => ShowTransfer(new BackupWindow(browser, schema, table));
-            return item;
-        }
-
-        MenuItem DuplicateItem(string header, SqlBrowser browser, string schema)
-        {
-            var item = new MenuItem { Header = header };
-            item.Click += (_, _) => ShowTransfer(new CopyWindow(new DraggedTables(browser, schema, null), browser, browser.FreeName(schema), ChangeTablesAsync));
-            Ui.RequireWrites(item, browser);
-            return item;
-        }
-
-        MenuItem AccessItem(SqlBrowser browser, string schema, string? table)
-        {
-            var item = new MenuItem { Header = Tr("Кой има достъп…") };
-            item.Click += (_, _) => ShowAccess(browser, schema, table);
-            return item;
-        }
-
-        MenuItem DropItem(string header, SqlBrowser browser, string schema, string[]? names)
-        {
-            var item = new MenuItem { Header = header, InputGesture = new KeyGesture(Key.Delete) };
-            item.Click += (_, _) => Drop(browser, schema, names);
-            Ui.RequireWrites(item, browser);
-            return item;
-        }
-
-        MenuItem RestoreItem(SqlBrowser browser, string schema)
-        {
-            var item = new MenuItem { Header = Tr("Върни от .sql файл…"), IsEnabled = browser.AllowWrites };
-            ToolTip.SetTip(item, browser.AllowWrites ? null
-                : browser.NoWrites);
-            ToolTip.SetShowOnDisabled(item, true);
-            item.Click += async (_, _) => await RestoreAsync(browser, schema);
-            return item;
         }
 
         async Task DeleteAsync(NavigationNode node, ConnectionProfile profile)
@@ -1343,8 +1153,8 @@ internal sealed class MainWindow : Window
             FocusTab();
         }
         else
-            ShowList(new TableListView(schema, OpenLive, OpenStructure, CreateTable,
-                (from, names) => Drop(from.Browser, from.Name, names)), schema.Browser.Title(schema.Name), schema.Name, Ui.Icons.Database);
+            ShowList(new TableListView(schema, OpenLive, CreateTable,
+                (from, names) => Drop(from.Browser, from.Name, names), TablesMenu), schema.Browser.Title(schema.Name), schema.Name, Ui.Icons.Database);
     }
 
     private void OpenConnection(SqlBrowser browser)
@@ -1380,7 +1190,8 @@ internal sealed class MainWindow : Window
             }
             else
                 Toggle(node);
-        }, () => _ = CreateDatabaseAsync(browser), name => Drop(browser, name, null)), browser.Name, Tr("бази"), Ui.Icons.Plug);
+        }, () => _ = CreateDatabaseAsync(browser), name => Drop(browser, name, null),
+            name => Nodes().FirstOrDefault(node => node.Label == name) is { } node ? ObjectMenu(node) : []), browser.Name, Tr("бази"), Ui.Icons.Plug);
     }
 
     /// <summary>Списъкът е само един таб, който се сменя с отворената връзка или база.</summary>
