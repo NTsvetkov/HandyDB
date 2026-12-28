@@ -125,6 +125,23 @@ public sealed class CommitTests
             await browser.WriteRowsAsync(table, columns, new([rows[0], rows[1], rows[2], rows[4], rows[3], rows[7]], []));
             Assert.Equal(["6 7", "7 6"], await Stored("commit_loose"));
 
+            if (kind == "sqlite")
+            {
+                // Родителите са ту преди, ту след децата си, а няколко пренареждания стигат за всички.
+                await Run("DELETE FROM commit_loose");
+                await Run("INSERT INTO commit_loose WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 88) SELECT i, CASE WHEN i BETWEEN 23 AND 44 THEN i - 22 WHEN i BETWEEN 45 AND 66 THEN i + 22 END FROM n");
+                (table, columns, rows) = await Load("commit_loose");
+                Assert.Equal(88, rows.Length);
+                await browser.WriteRowsAsync(table, columns, new(rows, []));
+                Assert.Empty(await Stored("commit_loose"));
+
+                // Тригер, който сменя ключа на другия ред, не минава за изтриване.
+                await Run("INSERT INTO commit_loose VALUES (1, NULL), (2, NULL)");
+                await Run("CREATE TRIGGER commit_key AFTER DELETE ON commit_loose BEGIN UPDATE commit_loose SET id = id + 10; END");
+                (_, _, rows) = await Load("commit_loose");
+                await Assert.ThrowsAnyAsync<InvalidOperationException>(() => browser.WriteRowsAsync(table, columns, new(rows, [])));
+                Assert.Equal(["1 -", "2 -"], await Stored("commit_loose"));
+            }
             if (kind is not ("mariadb" or "mysql"))
                 return;
             // Записаното от тригер в MyISAM остава. Не бива нито да се повтори, нито да се премълчи.
@@ -134,6 +151,21 @@ public sealed class CommitTests
             await Assert.ThrowsAsync<LeftoverException>(() => browser.WriteRowsAsync(table, columns, new([], [New("20", null), New("4", null)])));
             Assert.Equal(["4 -"], await Stored("commit_tree"));
             Assert.Equal("1", (await browser.QueryAsync(schema, "SELECT COUNT(*) FROM commit_journal", default)).Rows[0][0]);
+
+            // Прекъсната връзка: не се вижда какво е отменено. После и сървър, който брои предупрежденията, без да ги показва.
+            await Run("CREATE TRIGGER commit_wait BEFORE INSERT ON commit_tree FOR EACH ROW SET @waited = IF(NEW.id = 22, SLEEP(20), 0)");
+            var broken = Assert.ThrowsAsync<UnconfirmedRollbackException>(() => browser.WriteRowsAsync(table, columns, new([], [New("21", null), New("22", null)])));
+            string?[][] waiting;
+            do
+                waiting = (await browser.QueryAsync(schema, "SELECT ID FROM information_schema.PROCESSLIST WHERE STATE = 'User sleep' AND INFO NOT LIKE '%PROCESSLIST%'", default)).Rows;
+            while (waiting.Length == 0 && !broken.IsCompleted);
+            await Run("KILL " + waiting.Single()[0]);
+            await broken;
+            await Run("DROP TRIGGER commit_wait");
+            await Run("CREATE TRIGGER commit_wait BEFORE INSERT ON commit_tree FOR EACH ROW SET SESSION max_error_count = 0");
+            await Assert.ThrowsAsync<UnconfirmedRollbackException>(() => browser.WriteRowsAsync(table, columns, new([], [New("23", null), New("4", null)])));
+            Assert.Equal(["4 -"], await Stored("commit_tree"));
+            Assert.Equal("3", (await browser.QueryAsync(schema, "SELECT COUNT(*) FROM commit_journal", default)).Rows[0][0]);
         }
         finally
         {

@@ -70,7 +70,6 @@ internal sealed partial class FirebirdBrowser
                     await using var command = Of(statement);
                     return await command.ExecuteNonQueryAsync(token);
                 },
-                Columns = columns, DeleteBy = (key, row) => FirebirdRowWriter.Delete(table, key, row),
                 Finds = async statement =>
                 {
                     await using var command = Of(statement);

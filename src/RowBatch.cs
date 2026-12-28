@@ -9,6 +9,10 @@ internal abstract class OutcomeException(string message, Exception inner) : Inva
 internal sealed class LeftoverException(Exception inner) : OutcomeException(
     Tr($"Редовете не са записани, но тригер е променил друга таблица, в която сървърът не може да отменя (например MyISAM). Промените там остават. Провери я, преди да опиташ пак. Причина: {inner.Message}"), inner);
 
+/// <summary>Преди потвърждаването сървърът сам отменя редовете, но не се вижда дали е могъл да отмени и записаното от тригер.</summary>
+internal sealed class UnconfirmedRollbackException(Exception inner) : OutcomeException(
+    Tr($"Редовете не са записани, но не е потвърдено, че всичко е отменено. Ако таблицата има тригер, който пише в MyISAM или друга таблица без отмяна, провери я, преди да опиташ пак. Причина: {inner.Message}"), inner);
+
 /// <summary>Връзката е прекъснала точно при потвърждаването.</summary>
 internal sealed class UnknownOutcomeException(Exception inner) : OutcomeException(
     Tr("Връзката прекъсна при самото потвърждаване и не се знае дали промените са записани. Обнови таблицата и провери, преди да записваш пак."), inner);
@@ -22,9 +26,6 @@ internal sealed class RowCommands
     public required Func<DemoRow, SqlStatement, Task<int>> Delete { get; init; }
     /// <summary>Дали заявката връща ред.</summary>
     public required Func<SqlStatement, Task<bool>> Finds { get; init; }
-    /// <summary>Заявката за изтриване, ако таблицата имаше само тези колони.</summary>
-    public required Func<SqlColumn[], DemoRow, SqlStatement> DeleteBy { get; init; }
-    public required SqlColumn[] Columns { get; init; }
     public required Func<string, Task> Run { get; init; }
     /// <summary>Повтаряща се стойност или външен ключ. Такава грешка може да изчезне, след като минат другите редове.</summary>
     public required Func<Exception, bool> DependsOnOthers { get; init; }
@@ -39,12 +40,14 @@ internal sealed class RowCommands
 /// <summary>
 /// Редове, които се записват заедно или изобщо не се записват. Първо са изтритите, за да освободят ключовете и уникалните си стойности,
 /// после променените и накрая новите. Ако някой ред зависи от друг по-назад, той изчаква реда си.
+/// Ред се брои за изтрит само ако собствената му заявка го е намерила непроменен. Ако базата вече го е изтрила или променила
+/// заради друг от изтритите, всичко започва отначало с него напред, а ако и това не помогне, се отказва.
 /// </summary>
 internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow> saved)
 {
     private const string Start = "handy_start", One = "handy_row";
-    // Две таблици, които си сочат взаимно, биха се пренареждали безкрайно.
-    private const int MaxReorders = 20;
+    // Родители преди децата си се оправят от един опит. Повече трябват само при дълги вериги в разбъркан ред.
+    private const int MaxOrders = 50;
 
     private readonly HashSet<DemoRow> deleted = [.. deleted];
     private readonly Dictionary<DemoRow, SqlStatement> statements = [];
@@ -69,11 +72,11 @@ internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow
         return [.. Rows.Select(row => statements[row])];
     }
 
-    /// <summary>Изпълнява всичко в отворената транзакция. Връща редовете в реда, в който са минали, без изтритите от самата база заради друг ред.</summary>
+    /// <summary>Изпълнява всичко в отворената транзакция. Връща редовете в реда, в който са минали.</summary>
     public async Task<List<DemoRow>> RunAsync(RowCommands commands)
     {
         List<DemoRow> done = [];
-        var (rows, reorders) = (Rows, 0);
+        var rows = Rows;
         if (rows.Length > 1)
             await commands.Run(commands.Mark + Start);
         ExceptionDispatchInfo problem;
@@ -98,17 +101,22 @@ internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow
                 throw commands.Refused(0);
         }
         var (order, left) = (deleted.ToList(), rows.ToList());
+        var places = order.Index().ToDictionary(item => item.Item, item => item.Index);
+        HashSet<string> tried = [Order()];
         done.Clear();
         while (left.Count > 0)
         {
             List<DemoRow> waiting = [];
-            DemoRow? touched = null;
+            List<DemoRow> touched = [];
             foreach (var row in left)
             {
+                // Това минаване така или иначе ще се отмени. Търсят се само останалите засегнати.
+                if (touched.Count > 0 && !Deletes(row))
+                    continue;
                 await commands.Run(commands.Mark + One);
                 try
                 {
-                    await OneAsync(row, commands.Refused, mayBeGone: true);
+                    await OneAsync(row, count => count == 0 && deleted.Count > 1 ? new RowGoneException() : commands.Refused(count));
                 }
                 catch (Exception error) when (commands.DependsOnOthers(error))
                 {
@@ -118,27 +126,20 @@ internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow
                         problem.Throw();
                     waiting.Add(row);
                 }
-                catch (RowTouchedException)
+                catch (RowGoneException)
                 {
-                    touched = row;
-                    break;
+                    touched.Add(row);
                 }
                 if (commands.Release.Length > 0)
                     await commands.Run(commands.Release + One);
             }
-            if (touched is not null)
+            if (touched.Count > 0)
             {
-                // Изтритият преди него ред го е променил (ON DELETE SET NULL). Всичко започва отначало, но с този ред преди другия.
-                if (!await ReturnAsync(Start))
+                // Обикновено родителите са преди децата си, затова засегнатите минават напред в обратен ред.
+                order = [.. touched.AsEnumerable().Reverse(), .. order.Except(touched)];
+                Failed = touched[0];
+                if (!tried.Add(Order()) || tried.Count > MaxOrders || !await ReturnAsync(Start))
                     throw commands.Refused(0);
-                // Обикновено родителите са преди децата си, затова първо се опитва обратният ред.
-                if (reorders++ == 0)
-                    order.Reverse();
-                else
-                {
-                    order.Remove(touched);
-                    order.Insert(0, touched);
-                }
                 left = [.. order, .. Saved];
                 done.Clear();
                 continue;
@@ -154,31 +155,16 @@ internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow
         }
         return done;
 
-        async Task OneAsync(DemoRow row, Func<int, Exception> refused, bool mayBeGone = false)
+        string Order() => string.Join(' ', order.Select(row => places[row]));
+
+        async Task OneAsync(DemoRow row, Func<int, Exception> refused)
         {
             Failed = row;
             if (!Deletes(row))
                 await commands.Save(row, statements[row]);
             else if (await commands.Delete(row, statements[row]) is var count && count != 1)
-            {
-                // Редът беше тук в началото, значи друг от изтритите го е повлякъл или променил.
-                if (count == 0 && mayBeGone && !await commands.Finds(Search(row)))
-                {
-                    if (reorders < MaxReorders && deleted.Count > 1)
-                        throw new RowTouchedException();
-                    // Щом го няма и по ключа, базата го е изтрила заедно с друг (ON DELETE CASCADE).
-                    if (!await commands.Finds(Search(ByKey(row))))
-                        return;
-                }
                 throw refused(count);
-            }
             done.Add(row);
-        }
-
-        SqlStatement ByKey(DemoRow row)
-        {
-            var key = Enumerable.Range(0, commands.Columns.Length).Where(i => commands.Columns[i].Primary).ToArray();
-            return commands.DeleteBy([.. key.Select(i => commands.Columns[i])], new DemoRow([.. key.Select(i => row.Values[i])]));
         }
 
         // След някои грешки сървърът вече е отменил цялата транзакция и няма накъде да се върне.
@@ -196,9 +182,7 @@ internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow
         }
     }
 
-    private SqlStatement Search(DemoRow row) => Search(statements[row]);
-
-    private static SqlStatement Search(SqlStatement delete) => delete with { Text = "SELECT 1" + delete.Text["DELETE".Length..] };
+    private SqlStatement Search(DemoRow row) => statements[row] with { Text = "SELECT 1" + statements[row].Text["DELETE".Length..] };
 
     /// <param name="refused">Сървърът е отговорил, че не приема промените. При всяка друга грешка краят е неизвестен.</param>
     public async Task CommitAsync(Func<Task> commit, Func<Exception, bool> refused)
@@ -215,5 +199,4 @@ internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow
     }
 
     private sealed class RowGoneException : Exception;
-    private sealed class RowTouchedException : Exception;
 }

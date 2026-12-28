@@ -413,7 +413,6 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
                     saved[row] = await ReadAsync(row, keys is [var found] ? found : throw Refused(keys.Count));
                 },
                 Delete = async (_, statement) => int.Parse((await RowsAsync(statement, "", "SELECT @@ROWCOUNT AS key0"))[0][0]!, CultureInfo.InvariantCulture),
-                Columns = columns, DeleteBy = (key, row) => SqlServerRowWriter.Delete(table, key, row),
                 Finds = async statement => (await RowsAsync(statement with { Text = "SELECT 1 AS key0" + statement.Text["SELECT 1".Length..] }, "", "")).Count > 0,
                 Run = async sql =>
                 {

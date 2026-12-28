@@ -421,16 +421,20 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         await using var connection = await OpenForWriteAsync(table, columns, withoutRollback: false);
         await using var transaction = await connection.BeginTransactionAsync(token);
         Dictionary<DemoRow, string?[]> saved = [];
-        var leftover = false;
+        var (sent, rollback) = (false, Rollback.Full);
         var commands = new RowCommands
         {
-            Save = async (row, statement) => saved[row] = await SaveOneAsync(connection, transaction, table, columns, row, statement, withoutRollback: false),
+            Save = async (row, statement) =>
+            {
+                sent = true;
+                saved[row] = await SaveOneAsync(connection, transaction, table, columns, row, statement, withoutRollback: false);
+            },
             Delete = async (_, statement) =>
             {
+                sent = true;
                 await using var command = Command(connection, transaction, statement);
                 return await command.ExecuteNonQueryAsync(token);
             },
-            Columns = columns, DeleteBy = (key, row) => RowWriter.Delete(table, key, row),
             Finds = async statement =>
             {
                 // Така се вижда последното състояние, а не това от началото на транзакцията.
@@ -442,7 +446,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
                 await using var command = new MySqlCommand(sql, connection, transaction);
                 await command.ExecuteNonQueryAsync(token);
                 // Второ минаване би повторило записаното от тригера.
-                if (sql.StartsWith("ROLLBACK", StringComparison.Ordinal) && (leftover |= await IncompleteAsync(transaction)))
+                if (sql.StartsWith("ROLLBACK", StringComparison.Ordinal) && await CheckAsync(transaction) != Rollback.Full)
                     throw new InvalidOperationException(NotAffected);
             },
             DependsOnOthers = error => error is MySqlException { ErrorCode: MySqlErrorCode.DuplicateKeyEntry or MySqlErrorCode.RowIsReferenced or
@@ -453,19 +457,22 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         {
             await batch.RunAsync(commands);
         }
-        catch (Exception error) when (error is MySqlException or InvalidOperationException)
+        catch (Exception error) when (sent && error is (MySqlException or InvalidOperationException or OperationCanceledException))
         {
             try
             {
                 await transaction.RollbackAsync(CancellationToken.None);
-                leftover |= await IncompleteAsync(null);
+                await CheckAsync(null);
             }
-            catch (Exception broken) when (broken is MySqlException or InvalidOperationException)
+            catch (Exception broken) when (broken is System.Data.Common.DbException or InvalidOperationException or IOException)
             {
-                // Връзката я няма и сървърът сам отменя незавършеното.
+                // Връзката я няма и сървърът сам отменя редовете, но предупреждението му вече не може да се прочете.
+                rollback = (Rollback)Math.Max((int)rollback, (int)Rollback.Unconfirmed);
             }
-            if (leftover)
+            if (rollback == Rollback.Partial)
                 throw new LeftoverException(error);
+            if (rollback == Rollback.Unconfirmed)
+                throw new UnconfirmedRollbackException(error);
             throw;
         }
         await batch.CommitAsync(() => transaction.CommitAsync(CancellationToken.None),
@@ -474,16 +481,23 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             row.Accept(saved[row]);
 
         // Сървърът предупреждава, когато в отменената част е писано и в таблица без отмяна.
-        async Task<bool> IncompleteAsync(MySqlTransaction? current)
+        async Task<Rollback> CheckAsync(MySqlTransaction? current)
         {
-            await using var command = new MySqlCommand("SHOW WARNINGS", connection, current);
-            await using var reader = await command.ExecuteReaderAsync(CancellationToken.None);
-            while (await reader.ReadAsync(CancellationToken.None))
-                if (reader.GetInt32(1) == 1196)
-                    return true;
-            return false;
+            var (listed, found) = (0L, Rollback.Full);
+            await using (var command = new MySqlCommand("SHOW WARNINGS", connection, current))
+            await using (var reader = await command.ExecuteReaderAsync(CancellationToken.None))
+                for (; await reader.ReadAsync(CancellationToken.None); listed++)
+                    if (reader.GetInt32(1) == 1196)
+                        found = Rollback.Partial;
+            // При малък max_error_count сървърът брои предупрежденията, но не ги показва.
+            await using var count = new MySqlCommand("SHOW COUNT(*) WARNINGS", connection, current);
+            if (found == Rollback.Full && Convert.ToInt64(await count.ExecuteScalarAsync(CancellationToken.None), CultureInfo.InvariantCulture) > listed)
+                found = Rollback.Unconfirmed;
+            return rollback = (Rollback)Math.Max((int)rollback, (int)found);
         }
     }
+
+    private enum Rollback { Full, Unconfirmed, Partial }
 
     public override async Task SaveRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false)
     {
