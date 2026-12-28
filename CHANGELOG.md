@@ -20,7 +20,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - SQL табът отваря и записва `.sql` файлове от бутона **Файл** или с Ctrl+O и Ctrl+S.
 - **Събирай промените** в таблицата: променяш, добавяш и изтриваш колкото искаш редове, а към базата тръгват чак със **Запиши всички**, заедно в една транзакция. При грешка не се записва нищо и програмата отива на реда, който я е предизвикал. Таблиците MyISAM и Aria не могат да отменят записа, затова при тях го няма.
 - **Информация за базата**, **схемата**, **таблицата** и **изгледа** в менюто с десен бутон: тип, кодировка, брой редове, размер, ключове и каквото друго дава съответният вид база. За отворена таблица има и бутон над данните.
-- **Форма** над таблицата показва избрания ред отстрани, с всички полета едно под друго, и се редактира направо там. Отваря се и с F6 или от менюто с десен бутон, също и за резултат от SQL.
+- **Форма** над таблицата показва избрания ред отстрани, с всички полета едно под друго, и се редактира направо там. Показва се и се скрива и с F6, а се отваря и от менюто с десен бутон, също и за резултат от SQL.
 - В структурата на таблица се работи като в електронна таблица: стрелките обикалят клетките, F2, Enter, щракване или писане започват редакция, Enter приема, а Esc връща стойността.
 
 **English**
@@ -35,7 +35,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - The SQL tab opens and saves `.sql` files, from the **File** button or with Ctrl+O and Ctrl+S.
 - **Collect changes** in a table: change, add and delete as many rows as you like, and nothing goes to the database until **Save all**, which writes everything in one transaction. If there is an error, nothing is saved and the program goes to the row that caused it. MyISAM and Aria tables cannot undo a write, so they do not have this.
 - **Database**, **schema**, **table** and **view information** in the right-click menu: type, character set, number of rows, size, keys and whatever else that kind of database provides. An open table also has a button above the data.
-- **Form** above the table shows the selected row on the side, with all fields one below the other, and you can edit it right there. F6 or the right-click menu also opens it, for SQL results too.
+- **Form** above the table shows the selected row on the side, with all fields one below the other, and you can edit it right there. F6 also shows and hides it, and the right-click menu opens it, for SQL results too.
 - The table structure works like a spreadsheet: the arrows move between cells, F2, Enter, a click or typing starts editing, Enter accepts and Esc restores the value.
 
 ## 1.1.0 (2026-12-28)

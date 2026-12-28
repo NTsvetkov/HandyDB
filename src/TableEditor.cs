@@ -851,6 +851,12 @@ internal sealed partial class TableEditor : UserControl, ISaves
             await ChangePage(e.Key == Key.Left ? -1 : 1);
             return;
         }
+        if (e.Key == Key.F6 && e.KeyModifiers == KeyModifiers.None)
+        {
+            e.Handled = true;
+            ToggleForm();
+            return;
+        }
         if (pageRows.Count == 0 && (readOnly || e.Key is not (Key.Insert or Key.Down)))
             return;
 
@@ -870,9 +876,6 @@ internal sealed partial class TableEditor : UserControl, ISaves
             case Key.Insert when !readOnly:
                 e.Handled = true;
                 await Insert();
-                break;
-            case Key.F6 when !shift:
-                EnterForm();
                 break;
             case Key.F2 when editing is null && CanEdit(current):
                 StartEdit(Shown(pageRows[current.Row], current.Column) ?? "");

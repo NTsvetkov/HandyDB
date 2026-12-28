@@ -89,7 +89,15 @@ internal sealed partial class TableEditor
         column.MinWidth = Math.Min(240, column.MaxWidth);
     }
 
-    /// <summary>F6 отваря формата или само минава в нея.</summary>
+    /// <summary>F6 показва формата и влиза в нея, а второто натискане я скрива.</summary>
+    private void ToggleForm()
+    {
+        if (FormShown)
+            ShowForm(false);
+        else
+            EnterForm();
+    }
+
     private void EnterForm()
     {
         AcceptCell();
@@ -176,7 +184,7 @@ internal sealed partial class TableEditor
             previousRow.Focusable = nextRow.Focusable = false;
             previousRow.Click += async (_, _) => await owner.MoveRowAsync(-1);
             nextRow.Click += async (_, _) => await owner.MoveRowAsync(1);
-            var close = Ui.IconButton(Ui.Icons.Close, Tr("Затвори формата"));
+            var close = Ui.IconButton(Ui.Icons.Close, Tr("Скрий формата · F6"));
             close.Click += (_, _) => owner.ShowForm(false);
             var head = new DockPanel { Margin = new Thickness(10, 3, 4, 3) };
             var buttons = Ui.Row(previousRow, nextRow, close);
@@ -187,8 +195,8 @@ internal sealed partial class TableEditor
 
             var list = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
             list.Children.AddRange(fields.Select(field => field.Root));
-            var hint = Ui.MutedText(owner.readOnly ? Tr("Ctrl+↑ и Ctrl+↓ друг ред · F6 към таблицата")
-                : Tr("Enter следващо поле · Ctrl+↑ и Ctrl+↓ друг ред · Esc връща полето · F6 към таблицата"));
+            var hint = Ui.MutedText(owner.readOnly ? Tr("Ctrl+↑ и Ctrl+↓ друг ред · Esc към таблицата · F6 скрива формата")
+                : Tr("Enter следващо поле · Ctrl+↑ и Ctrl+↓ друг ред · Esc връща полето, после към таблицата · F6 скрива формата"));
             hint.TextWrapping = TextWrapping.Wrap;
             hint.Margin = new Thickness(10, 5);
 
@@ -479,7 +487,16 @@ internal sealed partial class TableEditor
         private async void OnKey(object? sender, KeyEventArgs e)
         {
             // Клавишите в календара, списъка и менюто са само за тях.
-            if (owner.picking || (e.Source as Visual)?.FindAncestorOfType<TextBox>(includeSelf: true) is not { } box)
+            if (owner.picking)
+                return;
+            if (e.Key == Key.F6 && e.KeyModifiers == KeyModifiers.None)
+            {
+                e.Handled = true;
+                if (!owner.saving)
+                    owner.ShowForm(false);
+                return;
+            }
+            if ((e.Source as Visual)?.FindAncestorOfType<TextBox>(includeSelf: true) is not { } box)
                 return;
             if (owner.saving)
             {
@@ -488,12 +505,6 @@ internal sealed partial class TableEditor
             }
             var plain = e.KeyModifiers == KeyModifiers.None;
             var control = e.KeyModifiers == KeyModifiers.Control;
-            if (e.Key == Key.F6 && plain)
-            {
-                e.Handled = true;
-                owner.FocusGrid();
-                return;
-            }
             if (control && e.Key is (Key.Up or Key.Down))
             {
                 e.Handled = true;
