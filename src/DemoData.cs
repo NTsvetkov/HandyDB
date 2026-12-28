@@ -12,6 +12,8 @@ internal sealed record Column(string Name, bool Nullable = true, bool Generated 
     public IReadOnlyList<string>? Choices { get; init; }
     /// <summary>Могат да се изберат няколко от стойностите, както при set в MySQL.</summary>
     public bool Many { get; init; }
+    /// <summary>Текст с ограничена дължина. Във формата Enter минава на следващото поле, вместо да слага нов ред.</summary>
+    public bool Short { get; init; }
 }
 
 internal sealed class DemoRow(string?[] values, bool isNew = false)

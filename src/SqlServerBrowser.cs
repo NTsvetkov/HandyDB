@@ -169,7 +169,8 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
         return (await ReadAsync($"""
             SELECT c.name, CASE WHEN t.is_assembly_type = 1 AND t.is_user_defined = 1 THEN 'clr' ELSE COALESCE(b.name, t.name) END,
                 CAST(CASE WHEN i.column_id IS NULL THEN 0 ELSE 1 END AS bit), CAST(c.is_nullable AS bit), CAST(c.is_computed AS bit),
-                CAST(c.is_identity AS bit), COALESCE(OBJECT_DEFINITION(c.default_object_id), CASE WHEN c.default_object_id <> 0 THEN '?' ELSE '' END)
+                CAST(c.is_identity AS bit), COALESCE(OBJECT_DEFINITION(c.default_object_id), CASE WHEN c.default_object_id <> 0 THEN '?' ELSE '' END),
+                CAST(c.max_length AS int)
             FROM {OneTable}
             JOIN sys.columns c ON c.object_id = o.object_id
             JOIN sys.types t ON t.user_type_id = c.user_type_id
@@ -193,7 +194,8 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
                         : primary && generated ? SqlServerRowWriter.ServerKey : fallback.Length > 0 ? SqlServerRowWriter.HasDefault : "")
                 {
                     // Сървърът пази IN (…) като поредица от OR в обратен ред.
-                    Choices = AllowedValues.FromChecks(checks, reader.GetString(0), brackets: true)?.Reverse().ToArray()
+                    Choices = AllowedValues.FromChecks(checks, reader.GetString(0), brackets: true)?.Reverse().ToArray(),
+                    Short = type is "varchar" or "nvarchar" && reader.GetInt32(7) > 0
                 };
             }, parameters: [("@schema", table.Schema), ("@table", table.Name)])).ToArray();
     }
@@ -210,7 +212,7 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
         {
             "date" => DateKind.Date, "datetime" or "datetime2" or "smalldatetime" => DateKind.Moment, "datetimeoffset" => DateKind.OffsetMoment, _ => DateKind.None
         },
-        Choices = column.Choices
+        Choices = column.Choices, Short = column.Short
     };
 
     public override Task<SqlPage> PageAsync(SqlTable table, SqlColumn[] columns, int? sort,

@@ -242,7 +242,7 @@ internal sealed partial class FirebirdBrowser : SqlBrowser
         Date = IsArray(column.Type) ? DateKind.None : column.Type == "DATE" ? DateKind.Date
             : !column.Type.StartsWith("TIMESTAMP", StringComparison.Ordinal) ? DateKind.None
             : column.Type.Contains("ZONE", StringComparison.Ordinal) ? DateKind.OffsetMoment : DateKind.Moment,
-        Choices = column.Choices
+        Choices = column.Choices, Short = column.Type.StartsWith("VARCHAR", StringComparison.Ordinal)
     };
 
     public override Task<SqlPage> PageAsync(SqlTable table, SqlColumn[] columns, int? sort,

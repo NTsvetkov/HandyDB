@@ -6,6 +6,8 @@ internal sealed record SqlColumn(string Name, string Type, bool Primary, bool Nu
 {
     /// <summary>Възможните стойности от enum, set или просто ограничение CHECK.</summary>
     public IReadOnlyList<string>? Choices { get; init; }
+    /// <summary>SQL Server: varchar или nvarchar с дължина, а не max. При останалите се вижда от типа.</summary>
+    public bool Short { get; init; }
 }
 internal sealed record SqlTable(SqlBrowser Browser, string Schema, string Name);
 

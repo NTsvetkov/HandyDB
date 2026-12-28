@@ -256,7 +256,7 @@ internal sealed partial class TableEditor
                 (owner.readOnly || column.Nullable ? "" : Tr(" · не допуска NULL")));
             var box = new TextBox
             {
-                TextWrapping = TextWrapping.Wrap, MaxHeight = column.Multiline ? 220 : 110, AcceptsReturn = column.Multiline,
+                TextWrapping = TextWrapping.Wrap, MaxHeight = column.Multiline ? 220 : 110, AcceptsReturn = column.Multiline && !column.Short,
                 VerticalContentAlignment = VerticalAlignment.Top, ContextFlyout = null
             }.Use(FontFamilyProperty, Ui.DataFont).Use(TextBox.PlaceholderForegroundProperty, Ui.Muted);
             AutomationProperties.SetName(box, column.Name);
@@ -377,7 +377,7 @@ internal sealed partial class TableEditor
                 if (!(field.Written.Typed && field.Written.Value == value && field.Box.IsFocused))
                 {
                     var text = row is null ? "" : tooLong ? value![..LongText] + "…" : owner.Shown(row, field.Column) ?? "";
-                    field.Box.AcceptsReturn = column.Multiline || text.Contains('\n');
+                    field.Box.AcceptsReturn = column.Multiline && !column.Short || text.Contains('\n');
                     if (field.Box.Text != text)
                         field.Box.Text = text;
                 }
