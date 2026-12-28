@@ -31,6 +31,8 @@ public sealed class FirebirdSqlTests
 
 // Работи само с временните бази от compose.test.yaml.
 [Trait("Category", "Database")]
+// Един след друг с останалите: те създават временни таблици в същата демо база, а тук се проверява точният ѝ списък.
+[Collection("SQL Server")]
 public sealed class FirebirdDatabaseTests
 {
     private const string Demo = "/var/lib/firebird/data/handy_demo.fdb";
