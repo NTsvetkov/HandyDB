@@ -87,9 +87,17 @@ internal static class QueryHistory
     private static void Save(IEnumerable<HistoryEntry> entries)
     {
         AppFolder.Create();
-        var temporary = PathToHistory + ".tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(entries));
-        File.Move(temporary, PathToHistory, overwrite: true);
+        // Програмата може да е пусната два пъти.
+        var temporary = PathToHistory + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, JsonSerializer.Serialize(entries));
+            File.Move(temporary, PathToHistory, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
     }
 }
 

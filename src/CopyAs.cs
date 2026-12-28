@@ -38,7 +38,7 @@ internal static class CopyAs
                 if (!writable[index] || row.IsNew && !row.Changes.ContainsKey(index))
                     continue;
                 if (shortened && row.Value(index) is { Length: >= ShownLength })
-                    throw new InvalidOperationException(Tr($"В {columns[index].Name} има дълъг текст, който тук е съкратен. Разреши записа за връзката, за да се прочете целият."));
+                    throw new InvalidOperationException(Tr($"В {columns[index].Name} има дълъг текст, който тук може да е съкратен. Разреши записа за връзката, за да се прочете целият."));
                 copy.Set(index, row.Value(index));
             }
             return table.Browser.SaveStatement(table, columns, copy).Render(anyMode: true);

@@ -2080,7 +2080,7 @@
   "Копирай като CSV": "Copy as CSV",
   "Копирай редовете като INSERT": "Copy the rows as INSERT",
   "Без колоните {0}: сървърът ги попълва сам или стойностите им не могат да се запишат оттук.": "Without the columns {0}: the server fills them in itself, or their values cannot be written from here.",
-  "В {0} има дълъг текст, който тук е съкратен. Разреши записа за връзката, за да се прочете целият.": "{0} has a long text that is shortened here. Allow writing for the connection to read all of it.",
+  "В {0} има дълъг текст, който тук може да е съкратен. Разреши записа за връзката, за да се прочете целият.": "{0} has a long text that may be shortened here. Allow writing for the connection to read all of it.",
   "Нов UUID": "New UUID",
   "Текуща дата": "Current date",
   "Текуща дата и час": "Current date and time",
