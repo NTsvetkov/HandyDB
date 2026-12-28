@@ -381,7 +381,9 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
         try
         {
             var path = file?.Path;
-            if (choose || path is null)
+            string? replaced = null;
+            var picked = choose || path is null;
+            if (picked)
             {
                 var chosen = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
                 {
@@ -392,11 +394,11 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
                 if (path is null)
                     return false;
             }
-            else if (file!.ChangedOnDisk && !await Ui.ConfirmAsync(owner, Tr("Файлът е променен"),
+            else if ((replaced = await Task.Run(() => SqlTextFile.PrintOf(path!))) != file!.Print && !await Ui.ConfirmAsync(owner, Tr("Файлът е променен"),
                 Tr($"Друга програма е променила или изтрила {path}, след като е отворен тук. Да запиша ли текста от таба на негово място?"), Tr("Запиши")))
                 return false;
             var (text, version, previous) = (editor.Text, editor.Document.Version, file);
-            var saved = await Task.Run(() => SqlTextFile.Write(path, text, previous));
+            var saved = await Task.Run(() => SqlTextFile.Write(path!, text, previous, checkVersion: !picked, replaced));
             file = saved;
             // Докато дискът пише, човекът може да е продължил с текста.
             if (editor.Document.Version.CompareAge(version) == 0)
@@ -409,7 +411,7 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
             FileChanged?.Invoke();
             return true;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
         {
             status.Text = Tr("Файлът не беше записан: ") + error.Message;
             return false;

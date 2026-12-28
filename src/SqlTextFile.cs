@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 
 namespace HandyDb;
@@ -9,33 +10,49 @@ internal sealed class SqlTextFile
     private const long MaxLength = 5L << 20;
 
     private readonly Encoding encoding;
-    private readonly (long Length, DateTime Written) stamp;
 
     static SqlTextFile() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-    private SqlTextFile(string path, string text, Encoding encoding) =>
-        (Path, Text, this.encoding, stamp) = (path, text, encoding, Stamp(path));
+    private SqlTextFile(string path, string text, Encoding encoding, byte[] bytes) =>
+        (Path, Text, this.encoding, Print) = (path, text, encoding, Hash(bytes));
 
     public string Path { get; }
     public string Text { get; }
+    /// <summary>Отпечатък на прочетените или записаните байтове.</summary>
+    public string Print { get; }
     public string Name => System.IO.Path.GetFileName(Path);
     public string EncodingName => encoding.CodePage switch { 65001 => "UTF-8", 1251 => "Windows-1251", _ => "UTF-16" };
 
     /// <summary>Друга програма е променила или изтрила файла.</summary>
-    public bool ChangedOnDisk => Stamp(Path) != stamp;
+    public bool ChangedOnDisk => PrintOf(Path) != Print;
 
     public bool Is(string path) => string.Equals(Path, System.IO.Path.GetFullPath(path),
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    private static (long, DateTime) Stamp(string path) => new FileInfo(path) is { Exists: true } file ? (file.Length, file.LastWriteTimeUtc) : default;
+    private static string Hash(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+
+    /// <summary>Отпечатък на това, което е на диска в момента. Null, ако файла го няма.</summary>
+    public static string? PrintOf(string path)
+    {
+        try
+        {
+            // Толкова голям файл не е отварян тук, затова е достатъчно да се различава от предишния.
+            return new FileInfo(path) is { Exists: true, Length: > MaxLength } large ? $"{large.Length} {large.LastWriteTimeUtc.Ticks}" : Hash(File.ReadAllBytes(path));
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+    }
 
     public static SqlTextFile Read(string path)
     {
         path = System.IO.Path.GetFullPath(path);
         if (new FileInfo(path).Length > MaxLength)
             throw new InvalidOperationException(Tr("Файлът е над 5 MB. Такъв се изпълнява от менюто на базата с „Върни от .sql файл…“."));
-        var (text, encoding) = Decode(File.ReadAllBytes(path));
-        return new(path, text, encoding);
+        var bytes = File.ReadAllBytes(path);
+        var (text, encoding) = Decode(bytes);
+        return new(path, text, encoding, bytes);
     }
 
     /// <summary>Познава кодировката по началото на файла, а без означение приема UTF-8 и после Windows-1251.</summary>
@@ -75,23 +92,28 @@ internal sealed class SqlTextFile
 
     /// <summary>Записва първо във временен файл, за да не остане половин текст на мястото на стария.</summary>
     /// <param name="previous">Отвореният досега файл. От него идва кодировката.</param>
-    public static SqlTextFile Write(string path, string text, SqlTextFile? previous)
+    /// <param name="checkVersion">Записва само ако на диска още е версията с отпечатък <paramref name="replaced"/>, приета от човека.</param>
+    public static SqlTextFile Write(string path, string text, SqlTextFile? previous, bool checkVersion = false, string? replaced = null)
     {
         path = System.IO.Path.GetFullPath(path);
         var target = File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
         var (bytes, encoding) = Encode(text, previous?.encoding ?? new UTF8Encoding(false));
+        if (bytes.Length > MaxLength)
+            throw new InvalidOperationException(Tr("Текстът е над 5 MB, а толкова е най-много за SQL таба. Раздели го на няколко файла."));
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllBytes(temporary, bytes);
             if (!OperatingSystem.IsWindows() && File.Exists(target))
                 File.SetUnixFileMode(temporary, File.GetUnixFileMode(target));
+            if (checkVersion && PrintOf(target) != replaced)
+                throw new InvalidOperationException(Tr("Друга програма току-що го промени. Запиши пак, за да избереш коя версия да остане."));
             File.Move(temporary, target, overwrite: true);
         }
         finally
         {
             File.Delete(temporary);
         }
-        return new(path, text, encoding);
+        return new(path, text, encoding, bytes);
     }
 }

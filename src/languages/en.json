@@ -2226,5 +2226,7 @@
   "Постави": "Paste",
   "Празен текст": "Empty text",
   "Върни стойността": "Restore the value",
-  "Редовете не са записани, но тригер е променил друга таблица, в която сървърът не може да отменя (например MyISAM). Промените там остават. Провери я, преди да опиташ пак. Причина: {0}": "The rows were not saved, but a trigger changed another table where the server cannot undo writes (for example MyISAM). The changes there remain. Check it before you try again. Reason: {0}"
+  "Редовете не са записани, но тригер е променил друга таблица, в която сървърът не може да отменя (например MyISAM). Промените там остават. Провери я, преди да опиташ пак. Причина: {0}": "The rows were not saved, but a trigger changed another table where the server cannot undo writes (for example MyISAM). The changes there remain. Check it before you try again. Reason: {0}",
+  "Текстът е над 5 MB, а толкова е най-много за SQL таба. Раздели го на няколко файла.": "The text is over 5 MB, which is the limit of the SQL tab. Split it into several files.",
+  "Друга програма току-що го промени. Запиши пак, за да избереш коя версия да остане.": "Another program has just changed it. Save again to choose which version to keep."
 }

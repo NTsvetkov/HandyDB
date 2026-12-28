@@ -34,6 +34,17 @@ public class SqlTextFileTests
                 Assert.Equal(bytes, File.ReadAllBytes(path));
             }
 
+            // Чужда версия със същия размер и време пак се познава, а приетата от човека е само една.
+            file = SqlTextFile.Write(path, "SELECT 1;", null);
+            var written = File.GetLastWriteTimeUtc(path);
+            File.WriteAllText(path, "SELECT 2;");
+            File.SetLastWriteTimeUtc(path, written);
+            Assert.True(file.ChangedOnDisk);
+            Assert.Throws<InvalidOperationException>(() => SqlTextFile.Write(path, "SELECT 3;", file, checkVersion: true, file.Print));
+            Assert.Equal("SELECT 2;", File.ReadAllText(path));
+            Assert.Equal("SELECT 3;", SqlTextFile.Write(path, "SELECT 3;", file, checkVersion: true, SqlTextFile.PrintOf(path)).Text);
+            Assert.Throws<InvalidOperationException>(() => SqlTextFile.Write(path, new string('-', (5 << 20) + 1), null));
+
             File.WriteAllBytes(path, [1, 0, 2]);
             Assert.Throws<InvalidOperationException>(() => SqlTextFile.Read(path));
             Assert.Single(Directory.GetFiles(folder));
