@@ -2114,5 +2114,6 @@
   "Файлът не беше записан:": "The file was not saved:",
   "Има незаписани промени в „{0}“. Да ги запиша ли?": "There are unsaved changes in “{0}”. Save them?",
   "Файлът е над 5 MB. Такъв се изпълнява от менюто на базата с „Върни от .sql файл…“.": "The file is over 5 MB. Run such a file from the database menu with “Restore from a .sql file…”.",
-  "Файлът не е текстов.": "This is not a text file."
+  "Файлът не е текстов.": "This is not a text file.",
+  "Затваря връзката и табовете ѝ · Esc": "Closes the connection and its tabs · Esc"
 }

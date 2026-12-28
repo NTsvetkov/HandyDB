@@ -329,14 +329,15 @@ internal sealed partial class MainWindow : Window
             var icon = Ui.Icon(Ui.Icons.Plug).Use(TextBlock.ForegroundProperty, active ? Ui.Ok : Ui.Muted);
             icon.Margin = new Thickness(0, 0, 6, 0);
             var row = new DockPanel { Background = Brushes.Transparent };
-            Button RowButton(string symbol, string tip)
+            Button RowButton(string symbol, string tip, bool strong = false)
             {
-                var button = Ui.IconButton(symbol, tip, 12);
+                var button = Ui.IconButton(symbol, tip, strong ? 14 : 12);
                 button.MinHeight = 20;
                 button.Padding = new Thickness(5, 0);
                 button.Margin = new Thickness(4, 0, 2, 0);
                 button.Focusable = false;
-                button.Use(ForegroundProperty, Ui.Muted);
+                if (!strong)
+                    button.Use(ForegroundProperty, Ui.Muted);
                 // Двоен клик върху бутона не трябва да отваря връзката.
                 button.DoubleTapped += (_, e) => e.Handled = true;
                 DockPanel.SetDock(button, Dock.Right);
@@ -349,10 +350,10 @@ internal sealed partial class MainWindow : Window
                 change.Click += async (_, _) => await ConnectAsync(profile, node, editing: true);
             }
             if (node.Browser is { } opened)
-                RowButton(Ui.Icons.Unplug, Tr("Прекъсни връзката · Esc")).Click += async (_, _) => await DisconnectAsync(node, opened, profile);
+                RowButton(Ui.Icons.Unplug, Tr("Прекъсни връзката · Esc"), strong: true).Click += async (_, _) => await DisconnectAsync(node, opened, profile);
             else
             {
-                var stop = RowButton(Ui.Icons.Stop, Tr("Откажи свързването · Esc"));
+                var stop = RowButton(Ui.Icons.Stop, Tr("Откажи свързването · Esc"), strong: true);
                 stop.Click += (_, _) => StopConnecting(profile);
                 var progress = Ui.MutedText(Tr("свързване…"));
                 progress.Margin = new Thickness(6, 0, 0, 0);
@@ -1016,6 +1017,8 @@ internal sealed partial class MainWindow : Window
                         _ = DropRoutineAsync(routine);
                 }), routine.Browser);
             }
+            if (node is { Browser: { } connected, Profile: { } profile })
+                Add(Tr("Прекъсни връзката"), Ui.Icons.Unplug, () => _ = DisconnectAsync(node, connected, profile), Tr("Затваря връзката и табовете ѝ · Esc"));
             if (node?.Group is { } group)
                 Ui.RequireWrites(Add(((string)NewItem(group.Schema, group.Kind).Header!), Ui.Icons.Plus, () => CreateRoutine(group.Schema, group.Kind)), group.Schema.Browser);
             else if (node is not null && SchemaOf(node) is { Browser.RoutineKinds.Count: > 0 } place)
