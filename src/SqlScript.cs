@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace HandyDb;
 
 /// <param name="Alone">Не може да е в обща транзакция с останалите. Преди и след нея всичко се потвърждава.</param>
@@ -15,7 +17,7 @@ internal sealed record SqlPlan(IReadOnlyList<SqlStep> Steps)
 }
 
 /// <summary>Разделя и преценява заявките, които SQL табът изпълнява при разрешен запис.</summary>
-internal static class SqlScript
+internal static partial class SqlScript
 {
     public const int Limit = 500;
 
@@ -94,12 +96,19 @@ internal static class SqlScript
     {
         var parts = Parts(sql, dialect);
         for (var i = 0; i < parts.Length; i++)
-            if (parts[i].Is("PASSWORD", "IDENTIFIED"))
+            // В низ за връзка, например при CREATE SUBSCRIPTION, dblink и OPENROWSET.
+            if (parts[i].Kind == SqlTokenKind.Quoted && ConnectionPassword().IsMatch(sql.AsSpan(parts[i].Start, parts[i].End - parts[i].Start)))
+                return true;
+            // И MASTER_PASSWORD, SOURCE_PASSWORD, @rmtpassword и подобни.
+            else if (parts[i].IsWord && parts[i].Text.EndsWith("PASSWORD", StringComparison.Ordinal) || parts[i].Is("IDENTIFIED", "SECRET", "SP_ADDLOGIN"))
                 for (var next = i + 1; next < parts.Length && next <= i + 5; next++)
                     if (parts[next].Kind == SqlTokenKind.Quoted)
                         return true;
         return false;
     }
+
+    [GeneratedRegex(@"\b(password|pwd)\s*=\s*[^\s;]|://[^\s/:@]+:[^\s/@]+@", RegexOptions.IgnoreCase)]
+    private static partial Regex ConnectionPassword();
 
     private static bool ControlsTransaction(Part[] parts, SqlDialect dialect)
     {

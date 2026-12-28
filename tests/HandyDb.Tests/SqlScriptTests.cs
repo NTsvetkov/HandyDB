@@ -107,6 +107,10 @@ public sealed class SqlScriptTests
         Assert.Equal([false, true, false], Alone("ms", "CREATE TABLE a (b int)\nGO\nCREATE DATABASE b\nGO\nCREATE PROC p AS BACKUP DATABASE a TO DISK = 'x'"));
         Assert.Equal([true, false], Alone("fb", "CREATE TABLE a (b INT); INSERT INTO a VALUES (1)"));
         Assert.True(SqlScript.HasPassword("SELECT 1; CREATE USER a IDENTIFIED BY 'x'", SqlDialect.MySql));
+        Assert.True(SqlScript.HasPassword("CHANGE MASTER TO MASTER_HOST='h', MASTER_PASSWORD='x'", SqlDialect.MySql));
+        Assert.True(SqlScript.HasPassword("CREATE SUBSCRIPTION s CONNECTION 'host=h password=x' PUBLICATION p", SqlDialect.Postgres));
+        Assert.True(SqlScript.HasPassword("CREATE CREDENTIAL c WITH IDENTITY = 'i', SECRET = 'x'", SqlDialect.SqlServer));
+        Assert.True(SqlScript.HasPassword("EXEC sp_addlinkedsrvlogin @rmtsrvname = 's', @rmtpassword = 'x'", SqlDialect.SqlServer));
         Assert.False(SqlScript.HasPassword("UPDATE a SET b = 'x' WHERE id = 1", SqlDialect.MySql));
     }
 }
