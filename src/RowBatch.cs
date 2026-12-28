@@ -102,6 +102,8 @@ internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow
         }
         var (order, left) = (deleted.ToList(), rows.ToList());
         var places = order.Index().ToDictionary(item => item.Item, item => item.Index);
+        // Редове, които друг изтрит вече е променял, и тези от тях, които чакат, затова никой друг не бива да ги променя.
+        HashSet<DemoRow> fragile = [], guarded = [];
         HashSet<string> tried = [Order()];
         done.Clear();
         while (left.Count > 0)
@@ -125,10 +127,23 @@ internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow
                     if (!await ReturnAsync(One))
                         problem.Throw();
                     waiting.Add(row);
+                    if (fragile.Contains(row))
+                        guarded.Add(row);
                 }
                 catch (RowGoneException)
                 {
                     touched.Add(row);
+                }
+                guarded.ExceptWith(done);
+                if (touched.Count == 0 && !waiting.Contains(row) && await HarmsGuardedAsync())
+                {
+                    // Пазеният трябва да мине преди този ред, затова той се връща и също изчаква.
+                    if (!await ReturnAsync(One))
+                        throw commands.Refused(0);
+                    done.Remove(row);
+                    waiting.Add(row);
+                    if (fragile.Contains(row))
+                        guarded.Add(row);
                 }
                 if (commands.Release.Length > 0)
                     await commands.Run(commands.Release + One);
@@ -138,8 +153,10 @@ internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow
                 // Обикновено родителите са преди децата си, затова засегнатите минават напред в обратен ред.
                 order = [.. touched.AsEnumerable().Reverse(), .. order.Except(touched)];
                 Failed = touched[0];
+                fragile.UnionWith(touched);
                 if (!tried.Add(Order()) || tried.Count > MaxOrders || !await ReturnAsync(Start))
                     throw commands.Refused(0);
+                guarded.Clear();
                 left = [.. order, .. Saved];
                 done.Clear();
                 continue;
@@ -155,7 +172,16 @@ internal sealed class RowBatch(IEnumerable<DemoRow> deleted, IEnumerable<DemoRow
         }
         return done;
 
-        string Order() => string.Join(' ', order.Select(row => places[row]));
+        // При повече познати засегнати редове и същият ред на изтриване може да мине.
+        string Order() => $"{fragile.Count}: {string.Join(' ', order.Select(row => places[row]))}";
+
+        async Task<bool> HarmsGuardedAsync()
+        {
+            foreach (var row in guarded)
+                if (!await commands.Finds(Search(row)))
+                    return true;
+            return false;
+        }
 
         async Task OneAsync(DemoRow row, Func<int, Exception> refused)
         {

@@ -28,7 +28,7 @@ public sealed class CommitTests
         }
         async Task Clean()
         {
-            foreach (var name in new[] { "commit_rows", "commit_tree", "commit_loose", "commit_journal" })
+            foreach (var name in new[] { "commit_rows", "commit_tree", "commit_loose", "commit_held", "commit_journal" })
                 try
                 {
                     await browser.ExecuteAsync(schema, SqlScript.Plan("DROP TABLE " + name, browser.Dialect), new Problems([]), default);
@@ -125,6 +125,14 @@ public sealed class CommitTests
             await browser.WriteRowsAsync(table, columns, new([rows[0], rows[1], rows[2], rows[4], rows[3], rows[7]], []));
             Assert.Equal(["6 7", "7 6"], await Stored("commit_loose"));
 
+            // Ред 1 променя 2, а 3 не пуска 2. Минава само 3, 2, 1.
+            await Run($"CREATE TABLE commit_held (id INT NOT NULL PRIMARY KEY, parent INT, holder INT, FOREIGN KEY (parent) REFERENCES commit_held (id) ON DELETE SET NULL, FOREIGN KEY (holder) REFERENCES commit_held (id){(kind.StartsWith("firebird", StringComparison.Ordinal) ? "" : " ON DELETE RESTRICT")})");
+            foreach (var row in new[] { "1, NULL, NULL", "2, 1, NULL", "3, NULL, 2" })
+                await Run($"INSERT INTO commit_held VALUES ({row})");
+            (table, columns, rows) = await Load("commit_held");
+            await browser.WriteRowsAsync(table, columns, new(rows, []));
+            Assert.Empty(await Stored("commit_held"));
+
             if (kind == "sqlite")
             {
                 // Родителите са ту преди, ту след децата си, а няколко пренареждания стигат за всички.
@@ -155,11 +163,13 @@ public sealed class CommitTests
             // Прекъсната връзка: не се вижда какво е отменено. После и сървър, който брои предупрежденията, без да ги показва.
             await Run("CREATE TRIGGER commit_wait BEFORE INSERT ON commit_tree FOR EACH ROW SET @waited = IF(NEW.id = 22, SLEEP(20), 0)");
             var broken = Assert.ThrowsAsync<UnconfirmedRollbackException>(() => browser.WriteRowsAsync(table, columns, new([], [New("21", null), New("22", null)])));
+            // Само връзката на този запис: заявката ѝ или тригерът споменават имена, които другите тестове нямат.
             string?[][] waiting;
+            var started = System.Diagnostics.Stopwatch.StartNew();
             do
-                waiting = (await browser.QueryAsync(schema, "SELECT ID FROM information_schema.PROCESSLIST WHERE STATE = 'User sleep' AND INFO NOT LIKE '%PROCESSLIST%'", default)).Rows;
-            while (waiting.Length == 0 && !broken.IsCompleted);
-            await Run("KILL " + waiting.Single()[0]);
+                waiting = (await browser.QueryAsync(schema, $"SELECT ID FROM information_schema.PROCESSLIST WHERE STATE = 'User sleep' AND DB = '{schema}' AND (INFO LIKE '%commit_tree%' OR INFO LIKE '%@waited%')", default)).Rows;
+            while (waiting.Length == 0 && !broken.IsCompleted && started.Elapsed < TimeSpan.FromSeconds(10));
+            await Run("KILL " + Assert.Single(waiting)[0]);
             await broken;
             await Run("DROP TRIGGER commit_wait");
             await Run("CREATE TRIGGER commit_wait BEFORE INSERT ON commit_tree FOR EACH ROW SET SESSION max_error_count = 0");

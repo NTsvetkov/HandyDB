@@ -321,7 +321,9 @@ internal partial class SqliteBrowser : SqlBrowser
                     await command.ExecuteNonQueryAsync(token);
                 },
                 DependsOnOthers = error => error is SqliteException { SqliteExtendedErrorCode: raw.SQLITE_CONSTRAINT_FOREIGNKEY or raw.SQLITE_CONSTRAINT_UNIQUE or
-                    raw.SQLITE_CONSTRAINT_PRIMARYKEY or raw.SQLITE_CONSTRAINT_ROWID },
+                    raw.SQLITE_CONSTRAINT_PRIMARYKEY or raw.SQLITE_CONSTRAINT_ROWID } ||
+                    // Изричното ON DELETE RESTRICT идва с кода за тригер.
+                    error is SqliteException { SqliteExtendedErrorCode: raw.SQLITE_CONSTRAINT_TRIGGER } && error.Message.Contains("FOREIGN KEY constraint failed", StringComparison.Ordinal),
                 Refused = Refused
             });
             await StoreAsync(connection, table, columns, batch, done, keys, token);
