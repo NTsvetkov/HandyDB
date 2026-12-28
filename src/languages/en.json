@@ -2051,5 +2051,17 @@
   "Изпълни за всички редове": "Run for all rows",
   "Заявка {0}: програмата сама започва и потвърждава транзакцията. Махни BEGIN, START TRANSACTION, COMMIT, ROLLBACK и SAVEPOINT от текста.": "Statement {0}: the program starts and commits the transaction itself. Remove BEGIN, START TRANSACTION, COMMIT, ROLLBACK and SAVEPOINT from the text.",
   "Заявка {0} сменя значението на знака \\, а той се среща в текста. Махни я от текста.": "Statement {0} changes the meaning of the \\ character, which is used in the text. Remove it from the text.",
-  "След DELIMITER или SET TERM липсва новият разделител.": "The new delimiter is missing after DELIMITER or SET TERM."
+  "След DELIMITER или SET TERM липсва новият разделител.": "The new delimiter is missing after DELIMITER or SET TERM.",
+  "Нова версия": "New version",
+  "Сега ползваш {0}.": "You are using {0}.",
+  "Какво е новото": "What is new",
+  "Програмата не се обновява сама. Свали новата версия от страницата в GitHub. Връзките и настройките ти остават.": "The program does not update itself. Download the new version from the GitHub page. Your connections and settings are kept.",
+  "Страница за сваляне": "Download page",
+  "Браузърът не се отвори. Адресът е {0}": "The browser did not open. The address is {0}",
+  "Има нова версия {0}": "New version {0} is available",
+  "Проверявай за нова версия": "Check for a new version",
+  "При пускане, най-много веднъж на ден, пита GitHub коя е последната версия. Не изпраща данни за теб или за връзките ти и не сваля нищо.": "On start, at most once a day, asks GitHub for the latest version. It sends nothing about you or your connections and downloads nothing.",
+  "Провери сега": "Check now",
+  "Ползваш последната версия, {0}.": "You are using the latest version, {0}.",
+  "Проверката не успя. Виж дали има интернет и опитай пак по-късно.": "The check failed. See if there is an internet connection and try again later."
 }

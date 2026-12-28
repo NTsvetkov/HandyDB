@@ -18,7 +18,7 @@ using Avalonia.VisualTree;
 namespace HandyDb;
 
 internal sealed record AppSettings(bool LightTheme = false, bool CompactRows = false,
-    DecimalSign DecimalSign = DecimalSign.System, bool PreviewSql = false, string? Language = null, int FontPercent = Zoom.Normal, bool KeepHistory = true)
+    DecimalSign DecimalSign = DecimalSign.System, bool PreviewSql = false, string? Language = null, int FontPercent = Zoom.Normal, bool KeepHistory = true, bool CheckUpdates = true)
 {
     private static readonly string PathToSettings = AppFolder.File("settings.json");
 

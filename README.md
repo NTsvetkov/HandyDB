@@ -52,6 +52,14 @@ sudo apt install ./handy-db_1.0.0_amd64.deb
 
 The program is in the menu as **Handy DB**, or `handy-db` in a terminal. To remove it, run `sudo apt remove handy-db`.
 
+## New versions
+
+On start, at most once a day, Handy DB asks GitHub for the latest version. If there is a newer one, a small link under the tree shows what is new and opens the
+download page. Nothing is downloaded or installed by itself. The request contains nothing about you, your databases or your connections, but GitHub sees your
+IP address, as with any visit to a site. To turn it off, clear **Check for a new version** in the settings. **Check now** is there too.
+
+What has changed in each version is in the [changelog](CHANGELOG.md).
+
 ## First steps
 
 For a first try, open a copy of an SQLite file or one of the [Docker demos](docs/details.bg.md#локална-проба-с-mariadb) (described in Bulgarian).

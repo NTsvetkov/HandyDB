@@ -601,6 +601,37 @@ internal sealed partial class MainWindow : Window
         var history = new CheckBox { Content = Tr("Пази история на SQL заявките"), IsChecked = AppSettings.Current.KeepHistory };
         ToolTip.SetTip(history, Tr("Старият код на променена или изтрита процедура се пази и без отметката, за да може да се върне."));
         history.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { KeepHistory = history.IsChecked == true });
+        Release[] newer = [];
+        var update = Ui.Button("");
+        update.Classes.Add("link");
+        update.IsVisible = false;
+        update.Margin = new Thickness(9, 4);
+        update.Use(ForegroundProperty, Ui.Accent);
+        ToolTip.SetTip(update, Tr("Какво е новото"));
+        update.Click += async (_, _) => await new UpdateWindow(newer).ShowDialog(this);
+        void ShowNewer(Release[] found)
+        {
+            newer = found;
+            update.IsVisible = found.Length > 0;
+            if (found.Length == 0)
+                return;
+            var text = Tr($"Има нова версия {found[0].Version}");
+            update.Content = Ui.Text(text);
+            Avalonia.Automation.AutomationProperties.SetName(update, text);
+        }
+        var updates = new CheckBox { Content = Tr("Проверявай за нова версия"), IsChecked = AppSettings.Current.CheckUpdates };
+        ToolTip.SetTip(updates, Tr("При пускане, най-много веднъж на ден, пита GitHub коя е последната версия. Не изпраща данни за теб или за връзките ти и не сваля нищо."));
+        updates.IsCheckedChanged += (_, _) =>
+        {
+            ChangeSettings(AppSettings.Current with { CheckUpdates = updates.IsChecked == true });
+            if (updates.IsChecked != true)
+                ShowNewer([]);
+        };
+        Opened += async (_, _) =>
+        {
+            if (AppSettings.Current.CheckUpdates && await UpdateCheck.AtStartAsync() is { Length: > 0 } found && AppSettings.Current.CheckUpdates)
+                ShowNewer(found);
+        };
         var decimalSign = new ComboBox
         {
             ItemsSource = new[]
@@ -674,10 +705,17 @@ internal sealed partial class MainWindow : Window
         var licenses = Ui.Button(Tr("Лицензи…"), tip: Tr("Лицензите на Handy DB и на вградените библиотеки"));
         AddChoice(Tr("Версия") + " " + LicensesWindow.Version, licenses);
         licenses.HorizontalContentAlignment = HorizontalAlignment.Center;
+        var checkNow = Ui.Button(Tr("Провери сега"));
+        checkNow.HorizontalContentAlignment = HorizontalAlignment.Center;
+        AddChoice(Tr("Нова версия"), checkNow);
+        var checkResult = Ui.MutedText("");
+        checkResult.TextWrapping = TextWrapping.Wrap;
+        checkResult.MaxWidth = 300;
+        checkResult.IsVisible = false;
         settings.Flyout = new Flyout
         {
             Placement = PlacementMode.BottomEdgeAlignedRight,
-            Content = new StackPanel { Spacing = 4, Children = { light, compact, previewSql, history, choices, restart } }
+            Content = new StackPanel { Spacing = 4, Children = { light, compact, previewSql, history, updates, choices, checkResult, restart } }
         };
 
         // При отваряне от клавиатурата се вижда кое е избрано. С мишката рамката само би пречила.
@@ -697,6 +735,33 @@ internal sealed partial class MainWindow : Window
             settings.Focus(NavigationMethod.Tab);
         };
 
+        checkNow.Click += async (_, _) =>
+        {
+            checkNow.IsEnabled = false;
+            checkResult.IsVisible = true;
+            checkResult.Text = Tr("Проверка…");
+            try
+            {
+                var found = await UpdateCheck.NowAsync();
+                ShowNewer(found);
+                checkResult.Text = found.Length > 0 ? Tr($"Има нова версия {found[0].Version}") : Tr($"Ползваш последната версия, {UpdateCheck.Current}.");
+                // Ако настройките вече са затворени, остава само надписът под дървото.
+                if (found.Length > 0 && settings.Flyout.IsOpen)
+                {
+                    settings.Flyout.Hide();
+                    await new UpdateWindow(found).ShowDialog(this);
+                }
+            }
+            catch (Exception error) when (UpdateCheck.IsExpected(error))
+            {
+                checkResult.Text = Tr("Проверката не успя. Виж дали има интернет и опитай пак по-късно.");
+                ToolTip.SetTip(checkResult, error.Message);
+            }
+            finally
+            {
+                checkNow.IsEnabled = true;
+            }
+        };
         licenses.Click += async (_, _) =>
         {
             settings.Flyout.Hide();
@@ -742,6 +807,7 @@ internal sealed partial class MainWindow : Window
         notice.FontSize = Ui.SmallSize;
         DockPanel.SetDock(title, Dock.Top);
         DockPanel.SetDock(notice, Dock.Bottom);
+        DockPanel.SetDock(update, Dock.Bottom);
         var search = new TextBox
         {
             PlaceholderText = Tr("Търси таблица"), Margin = new Thickness(8, 0, 8, 6), FontSize = Ui.SmallSize,
@@ -813,7 +879,7 @@ internal sealed partial class MainWindow : Window
         };
         DockPanel.SetDock(search, Dock.Top);
         DockPanel.SetDock(nothing, Dock.Top);
-        var sidebar = new DockPanel { Children = { title, search, nothing, notice, tree } }.Use(Panel.BackgroundProperty, Ui.Side);
+        var sidebar = new DockPanel { Children = { title, search, nothing, update, notice, tree } }.Use(Panel.BackgroundProperty, Ui.Side);
 
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("240,4,*") };
         body.Children.Add(sidebar);

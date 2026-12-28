@@ -1,0 +1,39 @@
+# Новости / Changelog
+
+Текстът под всяка версия влиза и в описанието ѝ в [Releases](https://github.com/NTsvetkov/HandyDB/releases). Handy DB го показва, когато има по-нова версия.
+Затова редовете `**Български**` и `**English**` остават точно така.
+
+The text under each version is also used for its description in [Releases](https://github.com/NTsvetkov/HandyDB/releases). Handy DB shows it when there is a newer version,
+so the `**Български**` and `**English**` lines must stay exactly as they are.
+
+## Неиздадено / Unreleased
+
+**Български**
+
+- Базите и таблиците в списъците вдясно имат същото меню с десен бутон като в дървото.
+- Програмата може да провери дали има нова версия и показва какво е новото. Проверката се изключва от настройките.
+
+**English**
+
+- Databases and tables in the lists on the right have the same right-click menu as in the tree.
+- The program can check for a new version and shows what is new. The check can be turned off in the settings.
+
+## 1.0.0 (2026-12-27)
+
+**Български**
+
+Първа публична версия. Handy DB показва и променя данни в MySQL, MariaDB, PostgreSQL, SQL Server, Firebird, SQLite и файлове на Access.
+
+- Таблици с филтри, подредба и попълване от клавиатурата; запис само след изрично разрешение за връзката.
+- SQL заявки за четене и запис, история и експорт в CSV.
+- Структура, изгледи, тригери, процедури, потребители и права, копие в `.sql` и копиране между връзки. Какво има за всяка база е в таблицата в README.
+- Интерфейс на български и английски.
+
+**English**
+
+First public release. Handy DB browses and edits data in MySQL, MariaDB, PostgreSQL, SQL Server, Firebird, SQLite and Access files.
+
+- Tables with filters, sorting and keyboard entry; writing only after you allow it for the connection.
+- SQL queries that read and write, history and CSV export.
+- Structure, views, triggers, procedures, users and privileges, copies to `.sql`, and copying between connections. The table in the README shows what each database has.
+- Interface in English and Bulgarian.
