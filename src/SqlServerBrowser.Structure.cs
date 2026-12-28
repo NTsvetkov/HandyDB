@@ -208,7 +208,8 @@ internal sealed partial class SqlServerBrowser
         return UseAsync(async (connection, token) =>
         {
             await RunAsync(connection, null, "SET XACT_ABORT ON", token);
-            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(token);
+            var transaction = (SqlTransaction)await connection.BeginTransactionAsync(token);
+            await using var ending = new TransactionEnd(transaction);
             if (check is not null)
                 await check(connection, transaction, token);
             foreach (var sql in statements)

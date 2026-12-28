@@ -351,7 +351,8 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
         return UseAsync(async (connection, token) =>
         {
             // Никога не се потвърждава.
-            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(token);
+            var transaction = (SqlTransaction)await connection.BeginTransactionAsync(token);
+            await using var ending = new TransactionEnd(transaction);
             await using var command = connection.CreateCommand();
             command.Transaction = transaction;
             command.CommandText = sql;
@@ -401,7 +402,8 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
         var saved = await UseAsync(async (connection, token) =>
         {
             Dictionary<DemoRow, string?[]> saved = [];
-            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(token);
+            var transaction = (SqlTransaction)await connection.BeginTransactionAsync(token);
+            await using var ending = new TransactionEnd(transaction);
             await batch.RunAsync(new RowCommands
             {
                 Save = async (row, statement) =>
@@ -468,6 +470,22 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
 
         InvalidOperationException Refused(int found) => new(found > 1 ? Tr($"Ключът сочи към повече от един ред. {unchanged}")
             : Tr($"Редът е променен или изтрит от друга сесия, или тригер в базата е спрял операцията. {unchanged}"));
+    }
+
+    /// <summary>Затваря транзакцията. При паднала връзка драйверът понякога хвърля NullReferenceException и така скрива истинската грешка.</summary>
+    private readonly struct TransactionEnd(SqlTransaction transaction) : IAsyncDisposable
+    {
+        public async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await transaction.DisposeAsync();
+            }
+            catch (NullReferenceException)
+            {
+                // Връзката вече я няма и сървърът сам е отменил незавършеното.
+            }
+        }
     }
 
     /// <summary>Отваря връзка, изпълнява работата извън нишката на прозореца и обяснява честите грешки.</summary>

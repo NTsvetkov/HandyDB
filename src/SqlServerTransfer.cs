@@ -21,7 +21,8 @@ internal sealed partial class SqlServerBrowser
         {
             await RunAsync(connection, null, "SET LOCK_TIMEOUT 30000", token);
             var snapshot = (await ReadAsync(connection, null, "SELECT snapshot_isolation_state FROM sys.databases WHERE database_id = DB_ID()", reader => reader.GetByte(0) == 1, token, 15)) is [true];
-            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(snapshot ? System.Data.IsolationLevel.Snapshot : System.Data.IsolationLevel.ReadCommitted, token);
+            var transaction = (SqlTransaction)await connection.BeginTransactionAsync(snapshot ? System.Data.IsolationLevel.Snapshot : System.Data.IsolationLevel.ReadCommitted, token);
+            await using var ending = new TransactionEnd(transaction);
             return await work(connection, transaction, snapshot, token);
         }, cancellationToken, unchanged: unchanged);
 
@@ -388,7 +389,8 @@ internal sealed partial class SqlServerBrowser
                 // Номер 0 са съобщенията от PRINT, с които файлът казва какво е пропуснал.
                 connection.InfoMessage += (_, e) => warnings.AddRange(e.Errors.Cast<SqlError>().Where(message => message is { Number: 0 } && warnings.Count < 20).Select(message => message.Message));
                 await RunAsync(connection, null, "SET LOCK_TIMEOUT 30000", inner);
-                await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(inner);
+                var transaction = (SqlTransaction)await connection.BeginTransactionAsync(inner);
+                await using var ending = new TransactionEnd(transaction);
                 var result = await work(connection, transaction, warnings, inner);
                 inner.ThrowIfCancellationRequested();
                 committing = true;
