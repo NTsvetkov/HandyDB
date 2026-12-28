@@ -249,6 +249,9 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
         return values;
     }
 
+    /// <summary>Стойност за клетка, която може да се променя и копира.</summary>
+    protected virtual string? Cell(DbDataReader reader, int index) => Text(reader, index);
+
     protected async Task<SqlPage> ReadPageAsync(DbCommand command, int columns, int size, CancellationToken token)
     {
         List<string?[]> rows = [];
@@ -262,7 +265,7 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
             for (var index = 0; index < values.Length; index++)
             {
                 if (!reader.IsDBNull(index))
-                    values[index] = Text(reader, index);
+                    values[index] = Cell(reader, index);
             }
             rows.Add(values);
         }

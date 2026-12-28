@@ -54,6 +54,17 @@ public sealed class SqliteFileTests : IDisposable
         return command.ExecuteScalar();
     }
 
+    [Fact]
+    public async Task Copies_text_that_looks_like_a_number()
+    {
+        Run("CREATE TABLE kinds (id INTEGER PRIMARY KEY, payload); INSERT INTO kinds VALUES (1, '7'), (2, 7), (3, '1.5')");
+        var (table, columns, rows) = await OpenAsync("kinds");
+        var edited = new DemoRow(rows[0]);
+        edited.Set(1, "8");
+        var (sql, _) = CopyAs.Inserts(table, columns, [.. rows.Select(row => new DemoRow(row)), edited], shortened: false);
+        Assert.Equal(["'7'", "7", "'1.5'", "8"], sql.Split('\n', StringSplitOptions.TrimEntries).Where(line => line.StartsWith("VALUES")).Select(line => line["VALUES (".Length..].TrimEnd(';', ')')));
+    }
+
     private async Task<(SqlTable Table, SqlColumn[] Columns, string?[][] Rows)> OpenAsync(string name)
     {
         var table = new SqlTable(browser, "main", name);

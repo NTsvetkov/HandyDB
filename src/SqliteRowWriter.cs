@@ -95,8 +95,18 @@ internal static partial class SqliteRowWriter
     private static object? Value(SqlColumn column, string? value) => value is null ? null
         : SqliteBrowser.IsNumeric(column.Type) ? Number(value) ??
             throw new FormatException(Tr($"Невалидна числова стойност за {column.Name}. Десетичният знак е „{NumberText.Separator}“."))
-        // В колона без тип 007 остава текст, а 7 е число.
-        : SqliteBrowser.AffinityOf(column.Type) == Affinity.None && StoredNumber(value) is { } number ? number : value;
+        // В колона без тип 007 остава текст, а 7 е число, освен ако точно тази стойност е прочетена от базата като текст.
+        : SqliteBrowser.AffinityOf(column.Type) == Affinity.None && !ReadAsText.TryGetValue(value, out _) && StoredNumber(value) is { } number ? number : value;
+
+    // Прочетените текстове, които изглеждат като числа. Сравнява се самият обект, затова написаното от човек никога не е тук.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, object> ReadAsText = [];
+
+    /// <summary>Стойността е текст в базата и така се и копира, въпреки че на екрана не се различава от число.</summary>
+    public static void RememberText(string value)
+    {
+        if (StoredNumber(value) is not null)
+            ReadAsText.AddOrUpdate(value, ReadAsText);
+    }
 
     /// <summary>Цяло число, когато се побира, иначе дробно. Null, ако текстът не е число.</summary>
     public static object? Number(string value) => Parse(NumberText.Normalize(value).Trim());

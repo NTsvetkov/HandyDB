@@ -497,6 +497,14 @@ internal partial class SqliteBrowser : SqlBrowser
         };
     }
 
+    protected override string? Cell(DbDataReader reader, int index)
+    {
+        var text = Text(reader, index);
+        if (text is not null && raw.sqlite3_column_type(((SqliteDataReader)reader).Handle!, index) == raw.SQLITE_TEXT)
+            SqliteRowWriter.RememberText(text);
+        return text;
+    }
+
     /// <summary>Дробното число е винаги с точка или степен, както го изписва SQLite, за да се различава от цялото.</summary>
     public static string RealText(double value)
     {
