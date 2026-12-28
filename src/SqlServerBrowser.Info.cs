@@ -5,7 +5,8 @@ internal sealed partial class SqlServerBrowser
     // Индексите 0 и 1 са самите данни: таблица без подредба или клъстерният ѝ индекс.
     private const string Pages = """
         (SELECT SUM(CASE WHEN p.index_id < 2 THEN a.total_pages ELSE 0 END) * 8192 AS data, SUM(CASE WHEN p.index_id < 2 THEN 0 ELSE a.total_pages END) * 8192 AS indexes
-        FROM sys.partitions p JOIN sys.allocation_units a ON a.container_id = p.partition_id WHERE p.object_id = o.object_id)
+        FROM sys.partitions p JOIN sys.allocation_units a ON a.container_id = CASE WHEN a.type IN (1, 3) THEN p.hobt_id ELSE p.partition_id END
+        WHERE p.object_id = o.object_id)
         """;
 
     private const string DatabaseCollation = "CONVERT(nvarchar(128), DATABASEPROPERTYEX(DB_NAME(), 'Collation'))";

@@ -481,7 +481,8 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
                     async column =>
                     {
                         // Нагоре, надолу и пак без подредба. Без нея редовете са по ключа, затова той започва направо от надолу.
-                        var sorted = sort == column || sort is null && columns[column].Primary;
+                        // При ключ от няколко колони подредбата е по всички заедно и всяка от тях започва от нагоре.
+                        var sorted = sort == column || sort is null && columns[column].Primary && columns.Count(other => other.Primary) == 1;
                         await LoadAsync(0, size, sorted && descending ? null : column, sorted && !descending);
                     },
                     columns.Select(column => column.Primary).ToArray(), readOnly: !editable, hostStatus: status,
