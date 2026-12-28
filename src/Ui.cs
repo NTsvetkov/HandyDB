@@ -18,7 +18,7 @@ using Avalonia.VisualTree;
 namespace HandyDb;
 
 internal sealed record AppSettings(bool LightTheme = false, bool CompactRows = false,
-    DecimalSign DecimalSign = DecimalSign.System, bool PreviewSql = false, string? Language = null, int FontPercent = Zoom.Normal, bool KeepHistory = true, bool CheckUpdates = true)
+    DecimalSign DecimalSign = DecimalSign.System, bool PreviewSql = false, string? Language = null, int FontPercent = Zoom.Normal, bool KeepHistory = true, bool CheckUpdates = true, bool MonoData = false)
 {
     private static readonly string PathToSettings = AppFolder.File("settings.json");
 
@@ -71,7 +71,7 @@ internal static class Ui
 {
     public const double TextSize = 13;
     public const double SmallSize = 12;
-    public const string RowHeight = "HandyRowHeight";
+    public const string RowHeight = "HandyRowHeight", DataFont = "HandyDataFont";
     public const string Window = "HandyWindow", Side = "HandySide", Main = "HandyMain", Line = "HandyLine",
         Muted = "HandyMuted", Accent = "HandyAccent", Selection = "HandySelection", ButtonFill = "HandyButton",
         Primary = "HandyPrimary", Ok = "HandyOk", Warning = "HandyWarning";
@@ -176,6 +176,7 @@ internal static class Ui
         var app = Application.Current!;
         app.RequestedThemeVariant = settings.LightTheme ? ThemeVariant.Light : ThemeVariant.Dark;
         app.Resources[RowHeight] = settings.CompactRows ? 20d : 24d;
+        app.Resources[DataFont] = settings.MonoData ? Mono : FontFamily.Default;
         Zoom.Apply(app);
     }
 

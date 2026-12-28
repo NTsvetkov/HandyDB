@@ -81,6 +81,17 @@ internal sealed class TableEditor : UserControl, ISaves
             Background = Brushes.Transparent,
             Focusable = true
         };
+        grid.Use(FontFamilyProperty, Ui.DataFont);
+        grid.PropertyChanged += (_, change) =>
+        {
+            if (change.Property != FontFamilyProperty || !measured)
+                return;
+            // Другият шрифт е с друга ширина и стойностите биха се отрязали.
+            measured = false;
+            MeasureColumns(pageRows.Select(row => row.Values).ToArray());
+            foreach (var view in grid.GetVisualDescendants().OfType<RowView>())
+                view.ApplyWidths();
+        };
         grid.Styles.Add(new Avalonia.Styling.Style(selector => selector.OfType<ListBoxItem>())
         {
             Setters =
@@ -465,15 +476,15 @@ internal sealed class TableEditor : UserControl, ISaves
     {
         var longest = values.Select(value => value is null or "NULL" ? "\"NULL\"" : value)
             .OrderByDescending(value => value.Length).Take(3).Select(value => value.Length > 200 ? value[..200] : value);
-        var width = longest.Select(value => Measure(value, FontWeight.Normal)).DefaultIfEmpty().Max();
-        width = Math.Max(width, Measure(table.Columns[column].Name + " ↑", FontWeight.SemiBold));
+        var width = longest.Select(value => Measure(value, grid.FontFamily, FontWeight.Normal)).DefaultIfEmpty().Max();
+        width = Math.Max(width, Measure(table.Columns[column].Name + " ↑", FontFamily.Default, FontWeight.SemiBold));
         // Стрелката за избор не бива да закрива стойността.
         return Math.Min(Math.Ceiling(width) + (!readOnly && !table.Columns[column].Generated && CellPicker.Supports(table.Columns[column]) ? 40 : 18), limit);
 
-        static double Measure(string value, FontWeight weight)
+        static double Measure(string value, FontFamily font, FontWeight weight)
         {
             using var layout = new Avalonia.Media.TextFormatting.TextLayout(value.Replace('\n', ' ').Replace('\r', ' '),
-                new Typeface(FontFamily.Default, FontStyle.Normal, weight), Ui.TextSize, null);
+                new Typeface(font, FontStyle.Normal, weight), Ui.TextSize, null);
             return layout.Width;
         }
     }

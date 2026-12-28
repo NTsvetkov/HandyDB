@@ -2073,5 +2073,7 @@
   "Провери сега": "Check now",
   "Ползваш последната версия, {0}.": "You are using the latest version, {0}.",
   "Проверката не успя. Виж дали има интернет и опитай пак по-късно.": "The check failed. See if there is an internet connection and try again later.",
-  "Щракване: сортиране нагоре, надолу или без · Ctrl/Shift+щракване: избор на колони": "Click: sort up, down or not at all · Ctrl/Shift+click: select columns"
+  "Щракване: сортиране нагоре, надолу или без · Ctrl/Shift+щракване: избор на колони": "Click: sort up, down or not at all · Ctrl/Shift+click: select columns",
+  "Равноширок шрифт за данните": "Fixed-width font for the data",
+  "Знаците в таблиците са с еднаква ширина и стойностите се сравняват по-лесно.": "Characters in the tables have the same width, so values are easier to compare."
 }

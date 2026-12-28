@@ -11,10 +11,12 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 **Български**
 
 - Щракване върху заглавие подрежда нагоре, после надолу, а третото маха подредбата.
+- Равноширок шрифт за данните, като избор в настройките.
 
 **English**
 
 - Clicking a column header sorts up, then down, and the third click removes the sorting.
+- Fixed-width font for the data, as a choice in the settings.
 
 ## 1.1.0 (2026-12-28)
 

@@ -596,6 +596,9 @@ internal sealed partial class MainWindow : Window
         var compact = new CheckBox { Content = Tr("Сбит изглед (редове по 20 вместо 24)"), IsChecked = AppSettings.Current.CompactRows };
         light.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { LightTheme = light.IsChecked == true });
         compact.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { CompactRows = compact.IsChecked == true });
+        var mono = new CheckBox { Content = Tr("Равноширок шрифт за данните"), IsChecked = AppSettings.Current.MonoData };
+        ToolTip.SetTip(mono, Tr("Знаците в таблиците са с еднаква ширина и стойностите се сравняват по-лесно."));
+        mono.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { MonoData = mono.IsChecked == true });
         var previewSql = new CheckBox { Content = Tr("Показвай SQL заявката преди запис"), IsChecked = AppSettings.Current.PreviewSql };
         previewSql.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { PreviewSql = previewSql.IsChecked == true });
         var history = new CheckBox { Content = Tr("Пази история на SQL заявките"), IsChecked = AppSettings.Current.KeepHistory };
@@ -715,7 +718,7 @@ internal sealed partial class MainWindow : Window
         settings.Flyout = new Flyout
         {
             Placement = PlacementMode.BottomEdgeAlignedRight,
-            Content = new StackPanel { Spacing = 4, Children = { light, compact, previewSql, history, updates, choices, checkResult, restart } }
+            Content = new StackPanel { Spacing = 4, Children = { light, compact, mono, previewSql, history, updates, choices, checkResult, restart } }
         };
 
         // При отваряне от клавиатурата се вижда кое е избрано. С мишката рамката само би пречила.
