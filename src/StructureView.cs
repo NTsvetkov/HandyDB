@@ -227,6 +227,8 @@ internal sealed partial class StructureView : UserControl, ISaves
             }
             else if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
                 e.Handled = CancelField();
+            else if (e.Key is Key.Up or Key.Down or Key.Enter && e.KeyModifiers == KeyModifiers.None)
+                e.Handled = Navigate(e.Key);
         }, RoutingStrategies.Tunnel);
         AddHandler(GotFocusEvent, (_, e) => OnFieldFocused(e.Source), RoutingStrategies.Bubble, handledEventsToo: true);
         AttachedToVisualTree += async (_, _) =>

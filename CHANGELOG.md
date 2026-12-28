@@ -21,6 +21,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - **Събирай промените** в таблицата: променяш, добавяш и изтриваш колкото искаш редове, а към базата тръгват чак със **Запиши всички**, заедно в една транзакция. При грешка не се записва нищо и програмата отива на реда, който я е предизвикал. Таблиците MyISAM и Aria не могат да отменят записа, затова при тях го няма.
 - **Информация за базата**, **схемата**, **таблицата** и **изгледа** в менюто с десен бутон: тип, кодировка, брой редове, размер, ключове и каквото друго дава съответният вид база. За отворена таблица има и бутон над данните.
 - **Форма** над таблицата показва избрания ред отстрани, с всички полета едно под друго, и се редактира направо там. Отваря се и с F6 или от менюто с десен бутон, също и за резултат от SQL.
+- В структурата на таблица стрелките нагоре и надолу минават на същото поле в съседния ред, Enter приема и отива на следващото, а Esc връща стойността.
 
 **English**
 
@@ -35,6 +36,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - **Collect changes** in a table: change, add and delete as many rows as you like, and nothing goes to the database until **Save all**, which writes everything in one transaction. If there is an error, nothing is saved and the program goes to the row that caused it. MyISAM and Aria tables cannot undo a write, so they do not have this.
 - **Database**, **schema**, **table** and **view information** in the right-click menu: type, character set, number of rows, size, keys and whatever else that kind of database provides. An open table also has a button above the data.
 - **Form** above the table shows the selected row on the side, with all fields one below the other, and you can edit it right there. F6 or the right-click menu also opens it, for SQL results too.
+- In the table structure, the up and down arrows go to the same field in the next row, Enter accepts and goes to the next field, and Esc restores the value.
 
 ## 1.1.0 (2026-12-28)
 
