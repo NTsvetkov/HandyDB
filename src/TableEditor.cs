@@ -349,9 +349,31 @@ internal sealed class TableEditor : UserControl, ISaves
         yield return CopyItem(Tr("Копирай като CSV"), () => (CopyAs.Csv(Chosen(), Cells(), CsvExport.Delimiter), []));
         if (Inserts is { } inserts)
             yield return CopyItem(Tr("Копирай редовете като INSERT"), () => inserts(SelectedRows));
+        if (!readOnly)
+        {
+            yield return new Separator();
+            var empty = new MenuItem { Header = Tr("Задай NULL"), InputGesture = wholeRows ? null : new KeyGesture(Key.Delete) };
+            empty.Click += (_, _) => SetNull();
+            yield return empty;
+            var columns = SelectedColumns;
+            var editable = columns.All(column => !table.Columns[column].Generated && (!primary[column] || SelectedRows.All(row => row.IsNew)));
+            var texts = editable && columns.All(column => table.Columns[column] is { Numeric: false, Date: DateKind.None, Choices: null });
+            // Всяка клетка получава свой UUID, а часът е един за целия избор.
+            yield return ValueItem(Tr("Нов UUID"), texts, (_, _) => Guid.NewGuid().ToString());
+            var onlyDates = columns.All(column => table.Columns[column].Date == DateKind.Date);
+            yield return ValueItem(onlyDates ? Tr("Текуща дата") : Tr("Текуща дата и час"), texts || editable && columns.All(column => table.Columns[column].Date != DateKind.None),
+                (row, column) => DateText.Now(table.Columns[column].Date is var kind && kind == DateKind.None ? DateKind.Moment : kind, kind == DateKind.None ? null : row.Value(column)));
+        }
 
         Column[] Chosen() => [.. SelectedColumns.Select(column => table.Columns[column])];
         IEnumerable<string?[]> Cells() => SelectedRows.Select(row => SelectedColumns.Select(row.Value).ToArray());
+
+        MenuItem ValueItem(string label, bool enabled, Func<DemoRow, int, string> value)
+        {
+            var item = new MenuItem { Header = label, IsEnabled = enabled };
+            item.Click += (_, _) => SetValues(value);
+            return item;
+        }
 
         MenuItem CopyItem(string label, Func<(string Text, string[] Skipped)> make)
         {
@@ -1074,6 +1096,28 @@ internal sealed class TableEditor : UserControl, ISaves
         Report(Tr("Зададено NULL в избраните клетки · „Запиши“ за целия избор, Esc за отмяна"));
     }
 
+    private void SetValues(Func<DemoRow, int, string> value)
+    {
+        if (saving || pageRows.Count == 0)
+            return;
+        var (rows, columns) = (SelectedRows, SelectedColumns);
+        if (columns.FirstOrDefault(column => rows.Any(row => IsNumberDate(row, column)), -1) is var number and >= 0)
+        {
+            Report(Tr($"Датата в {table.Columns[number].Name} е записана като число и се променя само с писане."));
+            return;
+        }
+        foreach (var row in rows)
+            foreach (var column in columns)
+                row.Set(column, value(row, column));
+        FocusGrid();
+        Refresh();
+        Report(Tr("Незаписана промяна · „Запиши“ за целия избор, Esc за отмяна"));
+    }
+
+    // SQLite може да пази датата и като брой секунди или дни. Текст на нейно място би я развалил.
+    private bool IsNumberDate(DemoRow row, int column) => table.Columns[column].Date != DateKind.None &&
+        double.TryParse(row.Value(column), System.Globalization.CultureInfo.InvariantCulture, out _);
+
     private bool CanPick(Cell cell) => CanEdit(cell) && CellPicker.Supports(table.Columns[cell.Column]);
 
     /// <summary>Отваря календара или списъка под клетката. Избраното е незаписана промяна, както при писане.</summary>
@@ -1084,8 +1128,7 @@ internal sealed class TableEditor : UserControl, ISaves
             return;
         var row = pageRows[cell.Row];
         var column = table.Columns[cell.Column];
-        // SQLite може да пази датата и като брой секунди или дни. Текст на нейно място би я развалил.
-        if (column.Date != DateKind.None && double.TryParse(row.Value(cell.Column), System.Globalization.CultureInfo.InvariantCulture, out _))
+        if (IsNumberDate(row, cell.Column))
         {
             Report(Tr($"Датата в {column.Name} е записана като число и се променя само с писане."));
             return;

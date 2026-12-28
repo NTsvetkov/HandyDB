@@ -13,12 +13,14 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - Щракване върху заглавие подрежда нагоре, после надолу, а третото маха подредбата.
 - Равноширок шрифт за данните, като избор в настройките.
 - Десен бутон върху избраните клетки ги копира като Markdown, CSV или `INSERT`.
+- Същото меню слага в клетките `NULL`, нов UUID или текущата дата и час.
 
 **English**
 
 - Clicking a column header sorts up, then down, and the third click removes the sorting.
 - Fixed-width font for the data, as a choice in the settings.
 - Right-clicking the selected cells copies them as Markdown, CSV or `INSERT`.
+- The same menu puts `NULL`, a new UUID or the current date and time in the cells.
 
 ## 1.1.0 (2026-12-28)
 
