@@ -480,7 +480,7 @@ internal sealed partial class MainWindow : Window
             }
             catch (Exception error) when (error is DbException or ArgumentException or InvalidOperationException or Win32Exception)
             {
-                notice.Text = Tr($"Връзката „{profile.Name}“ не беше отворена: {error.Message}");
+                notice.Text = Tr($"Връзката „{profile.Name}“ не беше отворена: {ServerCertificate.Reason(error, profile.Host)}");
             }
             finally
             {

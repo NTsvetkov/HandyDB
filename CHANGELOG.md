@@ -10,11 +10,15 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 
 **Български**
 
+- SSL настройки за MySQL, MariaDB и PostgreSQL: собствен CA файл, връзка с име, което го няма в сертификата, и връзка без проверка на сертификата. „Тест на връзката“ казва дали връзката е шифрована и какво е проверено.
+- При отказан сертификат програмата казва каква е причината.
 - Базите и таблиците в списъците вдясно имат същото меню с десен бутон като в дървото.
 - Програмата може да провери дали има нова версия и показва какво е новото. Проверката се изключва от настройките.
 
 **English**
 
+- SSL settings for MySQL, MariaDB and PostgreSQL: your own CA file, connecting with a name that is not in the certificate, and connecting without a certificate check. "Test connection" tells you whether the connection is encrypted and what was checked.
+- When a certificate is refused, the program tells you why.
 - Databases and tables in the lists on the right have the same right-click menu as in the tree.
 - The program can check for a new version and shows what is new. The check can be turned off in the settings.
 

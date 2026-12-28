@@ -178,7 +178,7 @@ internal sealed partial class MySqlBrowser
     {
         RequireWrites();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-        await using var connection = new MySqlConnection(new MySqlConnectionStringBuilder(connectionString)
+        await using var connection = Connect(new MySqlConnectionStringBuilder(connectionString)
         {
             Database = schema, Pooling = false, AllowLoadLocalInfile = false, AllowUserVariables = true, DefaultCommandTimeout = 0,
             // Брои наистина променените редове, а не само намерените.

@@ -1,6 +1,5 @@
 using System.Data.Common;
 using System.Globalization;
-using System.Net;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -19,16 +18,18 @@ internal sealed partial class PostgresBrowser : SqlBrowser
     private readonly Dictionary<string, PostgresBrowser> opened = [];
 
     public PostgresBrowser(string name, string host, uint port, string user, string password, string database,
-        bool allowWrites = false) : base(name, allowWrites)
+        bool allowWrites = false, ServerCertificate? certificate = null) : base(name, allowWrites)
     {
-        var loopback = string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
-            IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address);
+        certificate ??= ServerCertificate.Default;
+        if (certificate.HasCa)
+            certificate.ReadCa();
         this.database = string.IsNullOrWhiteSpace(database) ? "postgres" : database;
         lifetime = new CancellationTokenSource();
         connectionString = new NpgsqlConnectionStringBuilder
         {
             Host = host, Port = (int)port, Username = user, Password = password, Database = this.database,
-            SslMode = loopback ? SslMode.Prefer : SslMode.VerifyFull, GssEncryptionMode = GssEncryptionMode.Disable,
+            SslMode = certificate.Unchecked(host) ? SslMode.Prefer : certificate.Trust ? SslMode.Require : certificate.AnyName ? SslMode.VerifyCA : SslMode.VerifyFull,
+            RootCertificate = certificate.HasCa ? certificate.CaFile : null, GssEncryptionMode = GssEncryptionMode.Disable,
             Timeout = 5, CommandTimeout = 15, ApplicationName = "Handy DB",
             // Казва кой ключ се повтаря. Съобщението се вижда само в програмата.
             IncludeErrorDetail = true

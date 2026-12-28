@@ -1,6 +1,8 @@
 using System.Data.Common;
 using System.Globalization;
-using System.Net;
+using System.Net.Security;
+using System.Security.Cryptography;
+using System.Text;
 using MySqlConnector;
 
 namespace HandyDb;
@@ -17,19 +19,26 @@ internal sealed class PartialWriteException(int done, string message, Exception 
 internal sealed partial class MySqlBrowser : SqlBrowser
 {
     private string connectionString;
+    private readonly RemoteCertificateValidationCallback? checkCertificate;
     private readonly CancellationTokenSource lifetime = new();
 
     public override SqlDialect Dialect => SqlDialect.MySql;
 
-    public MySqlBrowser(string name, string host, uint port, string user, string password, bool allowWrites = false)
+    public MySqlBrowser(string name, string host, uint port, string user, string password, bool allowWrites = false,
+        ServerCertificate? certificate = null)
         : base(name, allowWrites)
     {
-        var loopback = string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
-            IPAddress.TryParse(host, out var address) && IPAddress.IsLoopback(address);
+        certificate ??= ServerCertificate.Default;
+        if (certificate.HasCa)
+            checkCertificate = certificate.CheckAgainst(certificate.ReadCa());
         connectionString = new MySqlConnectionStringBuilder
         {
             Server = host, Port = port, UserID = user, Password = password,
-            SslMode = loopback ? MySqlSslMode.Preferred : MySqlSslMode.VerifyFull,
+            // Със собствен CA файл проверява checkCertificate, което драйверът ползва само при Required.
+            SslMode = certificate.Unchecked(host) ? MySqlSslMode.Preferred : certificate.Trust || certificate.HasCa ? MySqlSslMode.Required
+                : certificate.AnyName ? MySqlSslMode.VerifyCA : MySqlSslMode.VerifyFull,
+            // Отворените връзки се делят по този текст. Така непроверена не се ползва там, където се иска проверка.
+            ApplicationName = certificate.HasCa ? $"Handy DB {Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(certificate.ToString())))[..8]}" : "Handy DB",
             ConnectionTimeout = 5, DefaultCommandTimeout = 15, UseAffectedRows = false,
             // TINYINT(1) може да пази и други числа освен 0 и 1.
             TreatTinyAsBoolean = false,
@@ -38,9 +47,17 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         }.ConnectionString;
     }
 
+    private MySqlConnection Connect(string? address = null)
+    {
+        var connection = new MySqlConnection(address ?? connectionString);
+        if (checkCertificate is not null)
+            connection.RemoteCertificateValidationCallback = checkCertificate;
+        return connection;
+    }
+
     public override async Task TestAsync()
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT 1";
@@ -50,13 +67,13 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     public override void Disconnect()
     {
         lifetime.Cancel();
-        using var connection = new MySqlConnection(connectionString);
+        using var connection = Connect();
         MySqlConnection.ClearPool(connection);
     }
 
     public override async Task<NavigationNode> DiscoverAsync()
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -77,7 +94,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     /// <summary>Таблиците на една база или на всички, ако не е посочена.</summary>
     public override async Task<ILookup<string, NavigationNode>> TableNodesAsync(string? schema = null)
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
@@ -100,7 +117,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     public override async Task<IReadOnlyList<SqlTableSummary>> SummariesAsync(string schema, bool details, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(linked.Token);
         await using var command = connection.CreateCommand();
         command.CommandTimeout = 120;
@@ -128,7 +145,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     public override async Task<IReadOnlyDictionary<string, long>?> TableCountsAsync(CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(linked.Token);
         await using var command = connection.CreateCommand();
         command.CommandTimeout = 120;
@@ -157,7 +174,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     /// <summary>Таблиците и колоните на базата, за дописване в SQL редактора.</summary>
     public override async Task<IReadOnlyList<SqlTableInfo>> TablesAsync(string schema)
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -177,7 +194,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
 
     private async Task<MySqlConnection> OpenQueryAsync(string schema, int? rowLimit, CancellationToken token)
     {
-        var connection = new MySqlConnection(new MySqlConnectionStringBuilder(connectionString)
+        var connection = Connect(new MySqlConnectionStringBuilder(connectionString)
         {
             Database = schema, Pooling = false, AllowLoadLocalInfile = false
         }.ConnectionString);
@@ -217,7 +234,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
 
     public override async Task<SqlColumn[]> ColumnsAsync(SqlTable table)
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -265,7 +282,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     public override async Task<SqlPage> PageAsync(SqlTable table, SqlColumn[] columns, int? sort,
         bool descending, int size, long offset, SqlFilterGroup? filters, bool fullValues = false)
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         SelectRows(command, table, columns, sort, descending, filters, fullValues);
@@ -324,7 +341,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     public override async Task<long> CountAsync(SqlTable table, SqlColumn[] columns, SqlFilterGroup? filters, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(linked.Token);
         await using var command = connection.CreateCommand();
         command.CommandTimeout = 120;
@@ -336,7 +353,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     public override async Task<long?> EstimateAsync(SqlTable table, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(linked.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table";
@@ -351,7 +368,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         SqlFilterGroup? filters, char delimiter, string path, IProgress<long> progress, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(linked.Token);
         await using var command = connection.CreateCommand();
         SelectRows(command, table, columns, sort, descending, filters, fullValues: true, exact: false);
@@ -491,7 +508,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
 
     private async Task<MySqlConnection> OpenStrictAsync()
     {
-        var connection = new MySqlConnection(connectionString);
+        var connection = Connect();
         try
         {
             await connection.OpenAsync(lifetime.Token);
@@ -510,7 +527,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
 
     private async Task<string?> EngineAsync(SqlTable table)
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -547,7 +564,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
 
     private async Task<bool> HasForeignKeysAsync(SqlTable table)
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = """
@@ -633,7 +650,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
 
     public override async Task<IReadOnlyList<string>> CollationsAsync()
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         // По-новите MariaDB дават цялото име, например utf8mb4_uca1400_ai_ci, в отделна колона.
@@ -651,7 +668,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     public override async Task<IReadOnlyList<string>> CheckTextAsync(SqlTable table, IReadOnlyList<string> columns, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(linked.Token);
         List<string> warnings = [];
         foreach (var column in columns)
@@ -682,7 +699,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
 
     public async Task<string> DatabaseCollationAsync(string schema)
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = @schema";
@@ -699,7 +716,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     /// <summary>Подредбата за нова база. Старите сървъри са настроени на latin1, която не побира кирилица.</summary>
     public async Task<string> NewDatabaseCollationAsync(IReadOnlyList<string> collations)
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT @@GLOBAL.collation_server";

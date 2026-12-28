@@ -43,6 +43,7 @@ internal sealed class ConnectDialog : Window
         Avalonia.Automation.AutomationProperties.SetName(kind, Tr("Вид"));
         Place(Ui.Text(Tr("Вид")).Use(TextBlock.ForegroundProperty, Ui.Muted), 0, 0, 1);
         Place(kind, 0, 1, 3);
+        bool IsMySql() => kind.SelectedIndex == (int)DatabaseKind.MySql;
         bool IsPostgres() => kind.SelectedIndex == (int)DatabaseKind.PostgreSql;
         bool IsSqlite() => kind.SelectedIndex == (int)DatabaseKind.Sqlite;
         bool IsAccess() => kind.SelectedIndex == (int)DatabaseKind.Access;
@@ -85,6 +86,21 @@ internal sealed class ConnectDialog : Window
         ToolTip.SetTip(trust, Tr("Връзката пак е криптирана, но не се проверява дали отсреща е точно този сървър. Нужно е при повечето сървъри в местна мрежа. " +
             "За сървър на този компютър няма значение."));
         Place(trust, 9, 1, 3);
+        var anyName = new CheckBox { Content = Tr("Не проверявай името в сертификата"), IsChecked = existing?.AnyCertificateName == true };
+        ToolTip.SetTip(anyName, Tr("Издателят на сертификата пак се проверява. Нужно е, когато се свързваш по адрес или с име, което го няма в сертификата."));
+        Place(anyName, 12, 1, 3);
+        var ca = new TextBox { Text = existing?.CaFile ?? "", PlaceholderText = Tr("по избор") };
+        Avalonia.Automation.AutomationProperties.SetName(ca, Tr("SSL CA файл"));
+        ToolTip.SetTip(ca, Tr("Файлът (PEM) с издателя на сертификата на сървъра. Нужен е, когато сертификатът е от собствен издател или сървърът сам си го е издал. " +
+            "Тогава се проверява и сървър на този компютър, например през тунел."));
+        var openCa = Ui.Button(Tr("Отвори…"));
+        openCa.Margin = new Thickness(8, 0, 0, 0);
+        DockPanel.SetDock(openCa, Dock.Right);
+        Place(Ui.Text(Tr("SSL CA файл")).Use(TextBlock.ForegroundProperty, Ui.Muted), 13, 0, 1);
+        Place(new DockPanel { Children = { openCa, ca } }, 13, 1, 3);
+        void ShowTrust() => anyName.IsEnabled = ca.IsEnabled = openCa.IsEnabled = (existing is null || editing) && trust.IsChecked != true;
+        trust.IsCheckedChanged += (_, _) => ShowTrust();
+        ShowTrust();
         var unencrypted = new CheckBox { Content = Tr("Позволи връзка без шифроване"), IsChecked = existing?.AllowUnencrypted == true, IsEnabled = existing is null || editing };
         ToolTip.SetTip(unencrypted, Tr("Нужно е за сървър на друг компютър, който не може да шифрова, например Firebird 2.5. Тогава данните минават по мрежата открито. " +
             "За сървър на този компютър няма значение."));
@@ -110,8 +126,9 @@ internal sealed class ConnectDialog : Window
                     5 => IsPostgres() || IsSqlServer() || IsFirebird(),
                     6 => !saved,
                     7 => !IsSqlite(),
-                    9 => IsSqlServer(),
+                    9 => IsSqlServer() || IsMySql() || IsPostgres(),
                     10 or 11 => IsFirebird(),
+                    12 or 13 => IsMySql() || IsPostgres(),
                     _ => true
                 };
             newFile.IsVisible = IsSqlite();
@@ -198,6 +215,17 @@ internal sealed class ConnectDialog : Window
                     new FilePickerFileType(Tr("Всички файлове")) { Patterns = ["*"] }]
             });
             Use(chosen.Count == 0 ? null : chosen[0].TryGetLocalPath());
+        };
+        openCa.Click += async (_, _) =>
+        {
+            var chosen = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = Tr("SSL CA файл"),
+                FileTypeFilter = [new FilePickerFileType("PEM") { Patterns = ["*.pem", "*.crt", "*.cer", "*.PEM", "*.CRT", "*.CER"] },
+                    new FilePickerFileType(Tr("Всички файлове")) { Patterns = ["*"] }]
+            });
+            if (chosen.Count > 0 && chosen[0].TryGetLocalPath() is { } path)
+                ca.Text = path;
         };
         newFile.Click += async (_, _) =>
         {
@@ -317,8 +345,9 @@ internal sealed class ConnectDialog : Window
             var profile = new ConnectionProfile(existing?.Id ?? Guid.NewGuid(), title,
                 IsFile() ? "" : host.Text!.Trim(), portNumber, IsFile() ? "" : user.Text?.Trim() ?? "",
                 allowWrites.IsChecked == true, (DatabaseKind)kind.SelectedIndex,
-                IsFile() ? path : IsPostgres() || IsSqlServer() || IsFirebird() ? database.Text?.Trim() ?? "" : "", IsSqlServer() && trust.IsChecked == true,
-                IsFirebird() ? charsets[Math.Max(0, charset.SelectedIndex)] : "", IsFirebird() && unencrypted.IsChecked == true);
+                IsFile() ? path : IsPostgres() || IsSqlServer() || IsFirebird() ? database.Text?.Trim() ?? "" : "", (IsSqlServer() || IsMySql() || IsPostgres()) && trust.IsChecked == true,
+                IsFirebird() ? charsets[Math.Max(0, charset.SelectedIndex)] : "", IsFirebird() && unencrypted.IsChecked == true,
+                (IsMySql() || IsPostgres()) && anyName.IsChecked == true, IsMySql() || IsPostgres() ? (ca.Text ?? "").Trim().Trim('"') : "");
             var sameEndpoint = existing is not null &&
                 string.Equals(profile.Host, existing.Host, StringComparison.OrdinalIgnoreCase) &&
                 profile.Port == existing.Port && profile.User == existing.User && (!IsAccess() || profile.Database == existing.Database);
@@ -350,7 +379,7 @@ internal sealed class ConnectDialog : Window
                 if (testing)
                 {
                     await browser.TestAsync();
-                    message.Text = Tr("Връзката работи.");
+                    message.Text = ServerCertificate.Tested(profile);
                     return;
                 }
 
@@ -367,7 +396,7 @@ internal sealed class ConnectDialog : Window
             catch (Exception error) when (error is DbException or ArgumentException or InvalidOperationException or Win32Exception or
                                           IOException or UnauthorizedAccessException or NotSupportedException)
             {
-                message.Text = Tr("Връзката не бе отворена: ") + error.Message;
+                message.Text = Tr("Връзката не бе отворена: ") + ServerCertificate.Reason(error, profile.Host);
             }
             finally
             {

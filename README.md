@@ -112,8 +112,9 @@ If you choose **Remember the password**, it is kept in Windows Credential Manage
 - Binary values are shown only as a size and cannot be edited.
 - Views and tables without a primary key are read-only. In PostgreSQL, SQL Server and Firebird a suitable unique key is enough, and in SQLite an
   ordinary table can be edited without a key too, unless its hidden row number (`rowid`) is not reachable.
-- MySQL, MariaDB and PostgreSQL on another computer need an encrypted connection and a valid certificate. For SQL Server the certificate check
-  can be turned off, and for an old Firebird an unencrypted connection can be allowed.
+- MySQL, MariaDB and PostgreSQL on another computer need an encrypted connection (SSL/TLS). The server certificate is checked, and you can choose
+  your own CA file. For them and for SQL Server the check can be turned off, and for an old Firebird an unencrypted connection can be allowed.
+- There is no sign-in with a client certificate.
 - InterBase is not supported. There are no packages for macOS or ARM.
 
 ## What has been tested

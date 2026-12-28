@@ -207,7 +207,7 @@ internal sealed partial class MySqlBrowser
     /// <summary>Следващите връзки влизат с новата парола.</summary>
     private void UsePassword(string password)
     {
-        using (var old = new MySqlConnection(connectionString))
+        using (var old = Connect())
             MySqlConnection.ClearPool(old);
         connectionString = new MySqlConnectionStringBuilder(connectionString) { Password = password }.ConnectionString;
     }

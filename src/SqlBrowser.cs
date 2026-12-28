@@ -67,11 +67,12 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
     {
         DatabaseKind.Sqlite => new SqliteBrowser(profile.Name, profile.Database, profile.AllowWrites),
         DatabaseKind.Access => new AccessBrowser(profile.Name, profile.Database, password, profile.AllowWrites),
-        DatabaseKind.PostgreSql => new PostgresBrowser(profile.Name, profile.Host, profile.Port, profile.User, password, profile.Database, profile.AllowWrites),
+        DatabaseKind.PostgreSql => new PostgresBrowser(profile.Name, profile.Host, profile.Port, profile.User, password, profile.Database, profile.AllowWrites,
+            ServerCertificate.Of(profile)),
         DatabaseKind.SqlServer => new SqlServerBrowser(profile.Name, profile.Host, profile.Port, profile.User, password, profile.Database,
             profile.TrustCertificate, profile.AllowWrites),
         DatabaseKind.Firebird => new FirebirdBrowser(profile.Name, profile.Host, profile.Port, profile.User, password, profile.Database, profile.Charset, profile.AllowWrites, profile.AllowUnencrypted),
-        _ => new MySqlBrowser(profile.Name, profile.Host, profile.Port, profile.User, password, profile.AllowWrites)
+        _ => new MySqlBrowser(profile.Name, profile.Host, profile.Port, profile.User, password, profile.AllowWrites, ServerCertificate.Of(profile))
     };
 
     public abstract Task TestAsync();

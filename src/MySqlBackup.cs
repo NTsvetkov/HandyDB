@@ -545,7 +545,7 @@ internal sealed partial class MySqlBrowser
     /// <summary>Отделна връзка за дълга работа, без ограничение на времето.</summary>
     private async Task<MySqlConnection> OpenTransferAsync(string? schema, string mode, CancellationToken token)
     {
-        var connection = new MySqlConnection(new MySqlConnectionStringBuilder(connectionString)
+        var connection = Connect(new MySqlConnectionStringBuilder(connectionString)
         {
             Database = schema ?? "", Pooling = false, AllowLoadLocalInfile = false, AllowUserVariables = true, DefaultCommandTimeout = 0
         }.ConnectionString);

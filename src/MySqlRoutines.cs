@@ -7,7 +7,7 @@ internal sealed partial class MySqlBrowser
 {
     public override async Task<IReadOnlyList<SqlRoutine>> RoutinesAsync(string? schema = null)
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         string In(string column) => schema is null ? $"{column} NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys')" : $"{column} = @schema";
         var rows = await ReadAsync(connection, $"""
@@ -23,7 +23,7 @@ internal sealed partial class MySqlBrowser
     /// <summary>Отделна връзка към базата, в която настройките за кода не засягат другата работа.</summary>
     private async Task<MySqlConnection> OpenRoutineAsync(string schema, CancellationToken token)
     {
-        var connection = new MySqlConnection(new MySqlConnectionStringBuilder(connectionString)
+        var connection = Connect(new MySqlConnectionStringBuilder(connectionString)
         {
             Database = schema, Pooling = false, AllowLoadLocalInfile = false, AllowUserVariables = true, DefaultCommandTimeout = 0
         }.ConnectionString);
@@ -97,7 +97,7 @@ internal sealed partial class MySqlBrowser
     {
         if (mariaDb is null)
         {
-            await using var connection = new MySqlConnection(connectionString);
+            await using var connection = Connect();
             await connection.OpenAsync(lifetime.Token);
             mariaDb = connection.ServerVersion.Contains("MariaDB", StringComparison.OrdinalIgnoreCase);
         }
@@ -187,7 +187,7 @@ internal sealed partial class MySqlBrowser
 
     public override async Task<RoutineCallInfo> CallInfoAsync(SqlRoutine routine)
     {
-        await using var connection = new MySqlConnection(connectionString);
+        await using var connection = Connect();
         await connection.OpenAsync(lifetime.Token);
         // Място 0 е резултатът на функцията.
         var rows = await ReadAsync(connection, """
