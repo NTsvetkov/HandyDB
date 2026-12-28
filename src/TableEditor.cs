@@ -18,7 +18,7 @@ using Avalonia.VisualTree;
 
 namespace HandyDb;
 
-internal sealed class TableEditor : UserControl, ISaves
+internal sealed partial class TableEditor : UserControl, ISaves
 {
     private readonly record struct Cell(int Row, int Column);
 
@@ -200,6 +200,13 @@ internal sealed class TableEditor : UserControl, ISaves
         }
         if (!readOnly || sortLive is not null)
             AddButton(Tr("Копирай"), Ui.Icons.Copy, CopySelection, tip: Tr("Ctrl+C · Markdown, CSV и INSERT са в менюто с десен бутон"));
+        if (RemembersForm)
+        {
+            formToggle.Content = Ui.Text(Tr("Форма"));
+            ToolTip.SetTip(formToggle, Tr("Показва избрания ред отстрани, с всички полета едно под друго · F6"));
+            formToggle.Click += (_, _) => ShowForm(formToggle.IsChecked == true);
+            Buttons.Children.Add(formToggle);
+        }
         if (!hosted)
             Buttons.Children.Add(reject);
 
@@ -314,10 +321,14 @@ internal sealed class TableEditor : UserControl, ISaves
             DockPanel.SetDock(footer, Dock.Bottom);
             layout.Children.Add(footer);
         }
-        Top(new Border { Child = headerScroll, BorderThickness = new Thickness(0, 0, 0, 1) }
-            .Use(Border.BorderBrushProperty, Ui.Line).Use(Border.BackgroundProperty, Ui.Window));
-        layout.Children.Add(grid);
+        var header = new Border { Child = headerScroll, BorderThickness = new Thickness(0, 0, 0, 1) }
+            .Use(Border.BorderBrushProperty, Ui.Line).Use(Border.BackgroundProperty, Ui.Window);
+        DockPanel.SetDock(header, Dock.Top);
+        body.Children.Add(new DockPanel { Children = { header, grid } });
+        layout.Children.Add(body);
         Content = layout;
+        if (RemembersForm && AppSettings.Current.RowForm)
+            ShowForm(true, remember: false);
         if (saveLive is null && !readOnly)
         {
             LoadPage(0);
@@ -372,6 +383,10 @@ internal sealed class TableEditor : UserControl, ISaves
         yield return CopyItem(Tr("Копирай като CSV"), () => (CopyAs.Csv(Chosen(), Cells(), CsvExport.Delimiter), []));
         if (Inserts is { } inserts)
             yield return CopyItem(Tr("Копирай редовете като INSERT"), () => inserts(SelectedRows));
+        yield return new Separator();
+        var asForm = new MenuItem { Header = Tr("Покажи реда във форма"), InputGesture = new KeyGesture(Key.F6) };
+        asForm.Click += (_, _) => EnterForm();
+        yield return asForm;
         if (!readOnly)
         {
             yield return new Separator();
@@ -767,6 +782,7 @@ internal sealed class TableEditor : UserControl, ISaves
         discard.IsVisible = Collecting;
         foreach (var view in grid.GetVisualDescendants().OfType<RowView>())
             view.Paint();
+        form?.Invalidate();
     }
 
     private void Select(Cell cell, bool extend = false, bool rows = false, bool scroll = true)
@@ -854,6 +870,9 @@ internal sealed class TableEditor : UserControl, ISaves
             case Key.Insert when !readOnly:
                 e.Handled = true;
                 await Insert();
+                break;
+            case Key.F6 when !shift:
+                EnterForm();
                 break;
             case Key.F2 when editing is null && CanEdit(current):
                 StartEdit(Shown(pageRows[current.Row], current.Column) ?? "");
@@ -1105,7 +1124,7 @@ internal sealed class TableEditor : UserControl, ISaves
     private void StopEditing()
     {
         editing = null;
-        FocusGrid();
+        ReturnFocus(InForm);
         Refresh();
     }
 
@@ -1157,18 +1176,23 @@ internal sealed class TableEditor : UserControl, ISaves
             await CommitAsync();
             return;
         }
+        var inForm = InForm;
         AcceptCell();
-        FocusGrid();
+        ReturnFocus(inForm);
         var rows = Enumerable.Range(Math.Min(anchor.Row, current.Row), Math.Abs(anchor.Row - current.Row) + 1)
             .Select(index => pageRows[index]);
         await SaveRows(rows);
+        // Прозорецът с прегледа на заявката е взел фокуса.
+        if (inForm)
+            ReturnFocus(toForm: true);
     }
 
     /// <summary>Общият запис: всичко чакащо минава заедно или нищо не се записва и редовете остават да чакат.</summary>
     private async Task<bool> CommitAsync()
     {
+        var inForm = InForm;
         AcceptCell();
-        FocusGrid();
+        ReturnFocus(inForm);
         var pending = pageRows.Where(IsPending).ToArray();
         if (pending.Length == 0)
         {
@@ -1208,7 +1232,7 @@ internal sealed class TableEditor : UserControl, ISaves
         finally
         {
             saving = false;
-            FocusGrid();
+            ReturnFocus(inForm);
         }
     }
 
@@ -1313,10 +1337,11 @@ internal sealed class TableEditor : UserControl, ISaves
     private bool CanPick(Cell cell) => CanEdit(cell) && CellPicker.Supports(table.Columns[cell.Column]);
 
     /// <summary>Отваря календара или списъка под клетката. Избраното е незаписана промяна, както при писане.</summary>
-    private void OpenPicker(Cell cell)
+    /// <param name="from">Полето във формата. Без него изборът е под самата клетка.</param>
+    private void OpenPicker(Cell cell, Control? from = null)
     {
         if (saving || picking || !CanPick(cell) ||
-            grid.GetVisualDescendants().OfType<RowView>().FirstOrDefault(view => view.Index == cell.Row)?.CellAt(cell.Column) is not { } place)
+            (from ?? grid.GetVisualDescendants().OfType<RowView>().FirstOrDefault(view => view.Index == cell.Row)?.CellAt(cell.Column)) is not { } place)
             return;
         var row = pageRows[cell.Row];
         var column = table.Columns[cell.Column];
@@ -1338,7 +1363,9 @@ internal sealed class TableEditor : UserControl, ISaves
         picker.Closed += (_, _) =>
         {
             picking = false;
-            if (editing is not null && grid.GetVisualDescendants().OfType<TextBox>().FirstOrDefault() is { } editor)
+            if (from is not null)
+                from.Focus();
+            else if (editing is not null && grid.GetVisualDescendants().OfType<TextBox>().FirstOrDefault() is { } editor)
                 editor.Focus();
             else
                 FocusGrid();
@@ -1349,6 +1376,7 @@ internal sealed class TableEditor : UserControl, ISaves
 
     private void OpenLongEditor()
     {
+        var inForm = InForm;
         AcceptCell();
         var cell = current;
         var editor = new TextBox
@@ -1386,7 +1414,7 @@ internal sealed class TableEditor : UserControl, ISaves
                 Refresh();
                 ReportPending(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
             }
-            FocusGrid();
+            ReturnFocus(inForm);
         }
     }
 

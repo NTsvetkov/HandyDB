@@ -489,7 +489,8 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
                     commitLive: editable && !unlocked ? CommitAsync : null, collecting: collecting,
                     cannotCollect: unlocked ? Tr($"Таблицата е {access!.Label}. Сървърът не може да отмени част от промените при грешка, затова общ запис няма.") : null)
                 {
-                    Inserts = rows => CopyAs.Inserts(table, columns, rows, shortened: !editable)
+                    Inserts = rows => CopyAs.Inserts(table, columns, rows, shortened: !editable),
+                    Shortened = !editable
                 };
                 editorButtons = editor.Buttons.Children.ToArray();
                 editor.Buttons.Children.Clear();
