@@ -47,7 +47,7 @@ Windows може да покаже предупреждение от SmartScreen
 **Debian 12 и 13 (amd64, с графична среда).** Изтегли `.deb` файла и в терминал от неговата папка изпълни командата с точното му име:
 
 ```bash
-sudo apt install ./handy-db_1.1.0_amd64.deb
+sudo apt install ./handy-db_1.2.0_amd64.deb
 ```
 
 Програмата е в менюто като **Handy DB**, а от терминал е `handy-db`. Маха се с `sudo apt remove handy-db`.

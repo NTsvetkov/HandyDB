@@ -22,18 +22,18 @@ dotnet publish src -p:PublishProfile=win-x64
 ## Пакет за Debian
 
 ```powershell
-pwsh packaging/linux/build-deb.ps1 -Version 1.1.0
+pwsh packaging/linux/build-deb.ps1 -Version 1.2.0
 ```
 
 В `publish` се създава `handy-db_<версия>_amd64.deb` за Debian 12 и 13 (amd64). Нужен е Docker, защото пакетът се сглобява с `dpkg-deb`
 в контейнер. .NET е вътре в пакета. Инсталира се от папката, в която е файлът, с точното му име:
 
 ```bash
-sudo apt install ./handy-db_1.1.0_amd64.deb
+sudo apt install ./handy-db_1.2.0_amd64.deb
 ```
 
 Без `-Version` номерът на пакета е от датата и часа, например `2026.12.27.1240`, и се различава от версията в настройките. За apt такъв пакет е по-нов
-от `1.1.0`. Върху него `1.1.0` се инсталира с `sudo apt install --allow-downgrades ./handy-db_1.1.0_amd64.deb`, а връзките остават.
+от `1.2.0`. Върху него `1.2.0` се инсталира с `sudo apt install --allow-downgrades ./handy-db_1.2.0_amd64.deb`, а връзките остават.
 
 Програмата е в менюто като **Handy DB**, а от терминал е `handy-db`. По-нов пакет се инсталира по същия начин и връзките остават.
 Маха се с `sudo apt remove handy-db`.

@@ -6,7 +6,7 @@
 The text under each version is also used for its description in [Releases](https://github.com/NTsvetkov/HandyDB/releases). Handy DB shows it when there is a newer version,
 so the `**Български**` and `**English**` lines must stay exactly as they are.
 
-## Неиздадено / Unreleased
+## 1.2.0 (2026-12-29)
 
 **Български**
 
@@ -22,6 +22,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - **Информация за базата**, **схемата**, **таблицата** и **изгледа** в менюто с десен бутон: тип, кодировка, брой редове, размер, ключове и каквото друго дава съответният вид база. За отворена таблица има и бутон над данните.
 - **Форма** над таблицата показва избрания ред отстрани, с всички полета едно под друго, и се редактира направо там. Показва се и се скрива и с F6, а се отваря и от менюто с десен бутон, също и за резултат от SQL.
 - В структурата на таблица се работи като в електронна таблица: стрелките обикалят клетките, F2, Enter, щракване или писане започват редакция, Enter приема, а Esc връща стойността.
+- Заявки с парола при репликация, в низ за връзка или в `SECRET` вече не влизат в историята. Записаните преди това остават, докато не я изчистиш.
 
 **English**
 
@@ -37,6 +38,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - **Database**, **schema**, **table** and **view information** in the right-click menu: type, character set, number of rows, size, keys and whatever else that kind of database provides. An open table also has a button above the data.
 - **Form** above the table shows the selected row on the side, with all fields one below the other, and you can edit it right there. F6 also shows and hides it, and the right-click menu opens it, for SQL results too.
 - The table structure works like a spreadsheet: the arrows move between cells, F2, Enter, a click or typing starts editing, Enter accepts and Esc restores the value.
+- Queries with a replication password, a password in a connection string or a `SECRET` are no longer added to the history. The ones saved earlier stay until you clear it.
 
 ## 1.1.0 (2026-12-28)
 
