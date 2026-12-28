@@ -34,6 +34,11 @@ internal sealed class SqlQueryView : UserControl, ISearches
     /// <summary>В момента се изпълнява запис.</summary>
     public bool IsWriting { get; private set; }
 
+    private readonly ContentControl context = new();
+
+    /// <summary>Показва дали записът е разрешен, след като се смени.</summary>
+    public void ShowContext() => context.Content = Ui.Context($"{schema} · {Browser.Name}", Ui.WriteChip(Browser));
+
     /// <param name="changed">Обновява дървото и отворените табове след запис.</param>
     public SqlQueryView(SqlBrowser browser, string schema, Func<Task>? changed = null)
     {
@@ -62,7 +67,8 @@ internal sealed class SqlQueryView : UserControl, ISearches
             export.IsVisible = results.SelectedItem is TabItem { Content: TableEditor { Tag: string } };
         };
         var toolbar = Ui.Toolbar(Ui.Tools(run, cancel, format, history, Ui.MutedText(Tr("Ctrl+Enter или F5"))),
-            Ui.Context($"{schema} · {browser.Name}", browser.AllowWrites ? Ui.Chip(Tr("Записът е разрешен"), Ui.Icons.Edit, Ui.Warning) : Ui.Chip(Tr("Само за четене"), Ui.Icons.Lock, Ui.Muted)));
+            context);
+        ShowContext();
         run.Click += async (_, _) => await RunAsync();
         cancel.Click += (_, _) => Stop();
         format.Click += (_, _) => FormatSql();

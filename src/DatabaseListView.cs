@@ -16,7 +16,7 @@ internal sealed class DatabaseListView : ObjectListView<DatabaseSummary>
     public DatabaseListView(SqlBrowser browser, Func<IEnumerable<string>> names, Action<string> open, Action create, Action<string> drop,
         Func<string, IReadOnlyList<Control>> menu)
         : base(Tr("Търси база"), Tr("Двоен клик отваря базата" + " · влачи я върху връзка в дървото, за да я копираш"),
-            browser.Name, browser.AllowWrites, Ui.Icons.Database, SelectionMode.Single, Columns(browser))
+            browser.Name, browser, Ui.Icons.Database, SelectionMode.Single, Columns(browser))
     {
         Browser = browser;
         this.names = names;

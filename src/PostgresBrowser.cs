@@ -334,7 +334,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
     public override async Task<WriteAccess> WriteAccessAsync(SqlTable table, SqlColumn[] columns)
     {
         if (!AllowWrites)
-            return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."));
+            return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“."));
         var found = await ReadAsync($"""
             SELECT c.relkind::text, has_any_column_privilege(c.oid, 'INSERT, UPDATE') OR has_table_privilege(c.oid, 'DELETE') FROM {OneTable}
             """, reader => (Kind: reader.GetString(0), Allowed: reader.GetBoolean(1)), lifetime.Token,

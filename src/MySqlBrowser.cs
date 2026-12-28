@@ -394,7 +394,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     public override async Task<WriteAccess> WriteAccessAsync(SqlTable table, SqlColumn[] columns)
     {
         if (!AllowWrites)
-            return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."));
+            return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“."));
         if (!columns.Any(column => column.Primary))
             return new(Tr("няма първичен ключ"), Tr("Таблицата няма първичен ключ, затова един ред не може да се посочи еднозначно."));
         if (columns.Any(column => column.Primary && (!RowWriter.IsComparable(column) || column.Type == "float")))
@@ -801,7 +801,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     private void RequireWrites()
     {
         if (!AllowWrites)
-            throw new InvalidOperationException(Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."));
+            throw new InvalidOperationException(Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“."));
     }
 
     private async Task<long> ExecuteOneAsync(MySqlConnection connection, MySqlTransaction transaction, SqlStatement statement)

@@ -310,8 +310,38 @@ internal static class Ui
         text.MaxWidth = 190;
         text.TextTrimming = TextTrimming.CharacterEllipsis;
         ToolTip.SetTip(text, path);
-        ToolTip.SetTip(chip, path);
+        if (ToolTip.GetTip(chip) is null)
+            ToolTip.SetTip(chip, path);
         return Context(text, chip);
+    }
+
+    /// <summary>Казва дали връзката приема запис. Щракването го сменя.</summary>
+    public static Control WriteChip(SqlBrowser browser)
+    {
+        var chip = browser.AllowWrites ? Chip(Tr("Записът е разрешен"), Icons.Edit, Warning) : Chip(Tr("Само за четене"), Icons.Lock, Muted);
+        // В Access се записват само редове, а това се сменя от таба с данните.
+        if (browser is not AccessBrowser)
+            return SwitchChip(chip, browser);
+        ToolTip.SetTip(chip, browser.NoWrites);
+        return chip;
+    }
+
+    /// <summary>Прави от надписа бутон, който разрешава или забранява записа във връзката.</summary>
+    public static Button SwitchChip(Border chip, SqlBrowser browser, string? about = null) => ChipButton(chip,
+        (about is null ? "" : about + "\n\n") + (browser.Writable ? Tr("Щракни, за да забраниш записа във връзката.") : Tr("Щракни, за да разрешиш записа във връзката.")),
+        async button => await (TopLevel.GetTopLevel(button) is MainWindow window ? window.SwitchWritesAsync(browser.Connection) : Task.CompletedTask));
+
+    public static Button ChipButton(Border chip, string tip, Func<Button, Task> click)
+    {
+        var button = new Button
+        {
+            Content = chip, Classes = { "flat" }, Padding = new Thickness(0), MinHeight = 0, CornerRadius = chip.CornerRadius,
+            VerticalAlignment = VerticalAlignment.Center, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand)
+        };
+        AutomationProperties.SetName(button, tip);
+        ToolTip.SetTip(button, tip);
+        button.Click += async (_, _) => await click(button);
+        return button;
     }
 
     /// <summary>В тесен прозорец мястото е за бутоните и текстът се скрива.</summary>

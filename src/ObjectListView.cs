@@ -52,7 +52,7 @@ internal abstract class ObjectListView<T> : UserControl, IObjectList, ISearches 
         search.SelectAll();
     }
 
-    protected ObjectListView(string searchHint, string hint, string path, bool writable, string icon, SelectionMode selection, params ListColumn<T>[] columns)
+    protected ObjectListView(string searchHint, string hint, string path, SqlBrowser browser, string icon, SelectionMode selection, params ListColumn<T>[] columns)
     {
         this.columns = columns;
         this.icon = icon;
@@ -85,8 +85,7 @@ internal abstract class ObjectListView<T> : UserControl, IObjectList, ISearches 
             e.Handled = true;
         };
         Tools = Ui.Tools(reload, search);
-        var toolbar = Ui.Toolbar(Tools, Ui.Context(path,
-            writable ? Ui.Chip(Tr("Записът е разрешен"), Ui.Icons.Edit, Ui.Warning) : Ui.Chip(Tr("Само за четене"), Ui.Icons.Lock, Ui.Muted)));
+        var toolbar = Ui.Toolbar(Tools, Ui.Context(path, Ui.WriteChip(browser)));
         var help = Ui.MutedText(hint);
         help.TextTrimming = TextTrimming.CharacterEllipsis;
         var bottom = Ui.StatusBar(help, Status);

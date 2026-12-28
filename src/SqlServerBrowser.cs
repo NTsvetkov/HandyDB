@@ -360,7 +360,7 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
     public override async Task<WriteAccess> WriteAccessAsync(SqlTable table, SqlColumn[] columns)
     {
         if (!AllowWrites)
-            return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."));
+            return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“."));
         var found = await ReadAsync($"""
             SELECT CAST(CASE WHEN o.type = 'V' THEN 1 ELSE 0 END AS bit), CAST(CASE WHEN EXISTS (
                 SELECT 1 FROM sys.fn_my_permissions(@full, 'OBJECT') WHERE permission_name IN ('INSERT', 'UPDATE', 'DELETE')) THEN 1 ELSE 0 END AS bit),

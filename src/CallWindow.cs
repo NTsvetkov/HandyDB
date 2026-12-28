@@ -101,7 +101,7 @@ internal sealed class CallWindow : TransferWindow
         }
         Start.IsEnabled = statements is not null && Browser.AllowWrites;
         if (!Browser.AllowWrites)
-            Say(Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."), warning: true);
+            Say(Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“."), warning: true);
     }
 
     private async Task CallAsync()

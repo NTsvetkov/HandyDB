@@ -179,9 +179,13 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
     {
         var chip = editable ? Ui.Chip(unlocked ? Tr("Запис без отмяна") : Tr("Записът е разрешен"), Ui.Icons.Edit, Ui.Warning)
             : Ui.Chip(Tr("Само за четене") + (access is null ? "" : $" · {access.Label}"), Ui.Icons.Lock, Ui.Muted);
-        ToolTip.SetTip(chip, unlocked ? Tr($"{access!.Label}: при грешка вече записаните редове остават.") : access?.Reason);
+        var about = unlocked ? Tr($"{access!.Label}: при грешка вече записаните редове остават.") : access?.Reason;
+        ToolTip.SetTip(chip, about);
+        Control shown = access is null ? chip
+            : !table.Browser.Writable || editable ? Ui.SwitchChip(chip, table.Browser, editable ? about : null)
+            : access.WithoutRollback ? Ui.ChipButton(chip, about!, _ => UnlockAsync()) : chip;
         unlock.IsVisible = !editable && access?.WithoutRollback == true;
-        context.Content = Ui.Context($"{table.Browser.Name} / {table.Schema}", chip);
+        context.Content = Ui.Context($"{table.Browser.Name} / {table.Schema}", shown);
     }
 
     private async Task UnlockAsync()
@@ -204,6 +208,15 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
         access = null;
         await ReopenAsync();
         _ = CountAsync();
+    }
+
+    /// <summary>След като записът за връзката е разрешен или забранен. Незаписаните промени вече са решени.</summary>
+    public async Task WritesSwitchedAsync()
+    {
+        while (busy)
+            await Task.Delay(50);
+        if (loaded)
+            await RefreshAccessAsync();
     }
 
     /// <summary>Зарежда таблицата отначало, след като колоните ѝ са променени.</summary>

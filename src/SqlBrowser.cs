@@ -33,10 +33,18 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
     protected const int QueryRowLimit = 1000;
 
     public string Name { get; } = name;
-    public bool AllowWrites { get; } = allowWrites;
+    private bool writes = allowWrites;
+    public bool AllowWrites => ReferenceEquals(Connection, this) ? writes : Connection.AllowWrites;
+
+    /// <summary>Разрешен ли е записът във връзката. Може да се смени, докато тя е отворена.</summary>
+    public virtual bool Writable
+    {
+        get => AllowWrites;
+        set => writes = value;
+    }
 
     /// <summary>Защо промените са изключени, когато AllowWrites е false.</summary>
-    public virtual string NoWrites => Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“.");
+    public virtual string NoWrites => Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“.");
     public abstract SqlDialect Dialect { get; }
 
     /// <summary>Имената, които могат да стоят пред таблица: базите в MySQL, схемите на базата в PostgreSQL, main в SQLite.</summary>

@@ -186,7 +186,7 @@ internal sealed partial class FirebirdBrowser
     private void RequireWrites()
     {
         if (!AllowWrites)
-            throw new InvalidOperationException(Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."));
+            throw new InvalidOperationException(Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“."));
     }
 
     /// <summary>Таблиците и изгледите се трият поотделно. Цялата база е файл на сървъра и не се трие оттук.</summary>

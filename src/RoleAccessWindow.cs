@@ -257,7 +257,7 @@ internal sealed class RoleAccessWindow : Window
         var changes = Changed().Sum(draft => draft.Changes);
         save.IsEnabled = changes > 0;
         ((TextBlock)save.Content!).Text = changes == 0 ? Tr("Запиши…") : Tr($"Запиши {RightCell.Count(changes)}…");
-        status.Text = changes > 0 ? Tr("Още нищо не е изпълнено.") : browser.AllowWrites ? "" : Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“.");
+        status.Text = changes > 0 ? Tr("Още нищо не е изпълнено.") : browser.AllowWrites ? "" : Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“.");
     }
 
     private void PickRole()

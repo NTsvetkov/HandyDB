@@ -11,7 +11,7 @@ internal sealed partial class FirebirdBrowser
     public override async Task<WriteAccess> WriteAccessAsync(SqlTable table, SqlColumn[] columns)
     {
         if (!AllowWrites)
-            return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."));
+            return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“."));
         var found = await ReadAsync($"""
             SELECT CASE WHEN r.RDB$VIEW_BLR IS NULL THEN 0 ELSE 1 END, COALESCE(r.RDB$RELATION_TYPE, 0), d.MON$READ_ONLY
             FROM RDB$RELATIONS r CROSS JOIN MON$DATABASE d WHERE r.RDB$RELATION_NAME = {Literal(table.Name)}

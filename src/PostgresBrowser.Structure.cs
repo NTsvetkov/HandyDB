@@ -188,6 +188,6 @@ internal sealed partial class PostgresBrowser
     private void RequireWrites()
     {
         if (!AllowWrites)
-            throw new InvalidOperationException(Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."));
+            throw new InvalidOperationException(Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“."));
     }
 }

@@ -59,8 +59,7 @@ internal sealed class RoutineView : UserControl, ISaves, ISearches
                 tools.Children.Add(start);
             }
         }
-        var toolbar = Ui.Toolbar(tools, Ui.Context($"{browser.Title(schema)} · {browser.Name}",
-            browser.AllowWrites ? Ui.Chip(Tr("Записът е разрешен"), Ui.Icons.Edit, Ui.Ok) : Ui.Chip(Tr("Само за четене"), Ui.Icons.Lock, Ui.Muted)));
+        var toolbar = Ui.Toolbar(tools, Ui.Context($"{browser.Title(schema)} · {browser.Name}", Ui.WriteChip(browser)));
         var bar = Ui.StatusBar(status, null);
         DockPanel.SetDock(toolbar, Dock.Top);
         DockPanel.SetDock(bar, Dock.Bottom);

@@ -21,7 +21,7 @@ internal sealed class TableListView : ObjectListView<SqlTableSummary>
             MySqlBrowser => Tr("Ctrl или Shift избира няколко · влачи ги върху база в дървото, за да ги копираш"),
             SqliteBrowser => Tr("Ctrl или Shift избира няколко · влачи ги върху друг отворен файл в дървото, за да ги копираш"),
             _ => Tr("Двоен клик отваря таблицата")
-        }, $"{schema.Browser.Name} / {(schema.Browser is SqliteBrowser ? schema.Browser.Title(schema.Name) : schema.Name)}", schema.Browser.AllowWrites, Ui.Icons.Table, SelectionMode.Multiple,
+        }, $"{schema.Browser.Name} / {(schema.Browser is SqliteBrowser ? schema.Browser.Title(schema.Name) : schema.Name)}", schema.Browser, Ui.Icons.Table, SelectionMode.Multiple,
             Columns(schema.Browser))
     {
         Schema = schema;

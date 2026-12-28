@@ -134,6 +134,7 @@ internal sealed partial class MainWindow : Window
     private readonly ListBox tree;
     private readonly HashSet<NavigationNode> loading = [];
     private readonly HashSet<SqlTable> altering = [];
+    private Action? showActions;
     private readonly List<TransferWindow> transfers = [];
     private NavigationNode? currentNode;
     private bool refreshing;
@@ -1039,6 +1040,7 @@ internal sealed partial class MainWindow : Window
             }
         }
         tree.SelectionChanged += (_, _) => ShowActions();
+        showActions = ShowActions;
         ShowActions();
         DockPanel.SetDock(bar, Dock.Top);
         Content = new DockPanel { Children = { bar, body } };
@@ -1388,7 +1390,7 @@ internal sealed partial class MainWindow : Window
                 : browser is null ? node.Profile is null ? Tr("Тук не може да се копира.") : Tr($"Първо отвори връзката „{node.Label}“.")
                 : browser.GetType() != tables.Browser.GetType() && !(browser is SqliteBrowser && tables.Browser is SqliteBrowser) ? Tr("Между различни видове бази още не може да се копира.")
                 : browser is AccessBrowser ? browser.NoWrites
-                : !browser.AllowWrites ? Tr($"Записът не е разрешен за връзка „{browser.Name}“. Включи го от „Редактирай връзката“.")
+                : !browser.AllowWrites ? Tr($"Записът не е разрешен за връзка „{browser.Name}“. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“.")
                 : (tables.Names is not null && schema?.Name == tables.Schema || browser.SingleDatabase) && ReferenceEquals(browser, tables.Browser) ? Tr("Това е базата, от която копираш.") : "";
             if (text.Length > 0)
                 return null;
@@ -1414,7 +1416,7 @@ internal sealed partial class MainWindow : Window
             if (whole)
                 browser = browser.Connection;
             var same = ReferenceEquals(browser, tables.Browser);
-            text = !browser.AllowWrites ? Tr($"Записът не е разрешен за връзка „{browser.Connection.Name}“. Включи го от „Редактирай връзката“.")
+            text = !browser.AllowWrites ? Tr($"Записът не е разрешен за връзка „{browser.Connection.Name}“. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“.")
                 : browser.HasContainerSchema != tables.Browser.HasContainerSchema ? tables.Names is null ? Tr("Пусни схемата върху база.") : Tr("Пусни таблиците върху схема или база.")
                 : tables.Names is not null && same && (schema ?? tables.Schema) == tables.Schema ? Tr("Това е схемата, от която копираш.") : "";
             if (text.Length > 0)
@@ -1859,14 +1861,9 @@ internal sealed partial class MainWindow : Window
         }
     }
 
-    private async Task<bool> CanCloseConnectionAsync(SqlBrowser browser)
+    /// <summary>Пита за незаписаните промени във всеки таб на връзката, без SQL текста. False спира действието.</summary>
+    private async Task<bool> CloseEditsAsync(SqlBrowser browser)
     {
-        if (transfers.FirstOrDefault(window => window.IsRunning && window.Uses(browser)) is { } running)
-        {
-            running.Activate();
-            notice.Text = Tr($"„{running.Title}“ още не е завършило. Изчакай го или го прекъсни.");
-            return false;
-        }
         foreach (var tab in tabs.Items.OfType<TabItem>().ToArray())
         {
             Func<Task<bool>>? close = tab.Content switch
@@ -1884,6 +1881,130 @@ internal sealed partial class MainWindow : Window
             if (!await close())
                 return false;
         }
+        return true;
+    }
+
+    private bool switching;
+
+    /// <summary>Разрешава или забранява записа в отворена връзка. Запазената ѝ настройка не се променя.</summary>
+    public async Task SwitchWritesAsync(SqlBrowser browser)
+    {
+        if (switching)
+            return;
+        switching = true;
+        try
+        {
+            var allow = !browser.Writable;
+            if (allow)
+            {
+                if (!await Ui.ConfirmAsync(this, Tr("Разрешаване на запис"), Tr($"Да разреша ли записа във връзката „{browser.Name}“? " +
+                    $"Ще може да се променя всичко, за което потребителят има права.\n\nВажи, докато затвориш връзката. Запазената ѝ настройка остава същата."), Tr("Разреши запис")))
+                    return;
+            }
+            else
+            {
+                if (transfers.FirstOrDefault(window => window.IsRunning && window.Uses(browser)) is { } running)
+                {
+                    running.Activate();
+                    notice.Text = Tr($"„{running.Title}“ още не е завършило. Изчакай го или го прекъсни.");
+                    return;
+                }
+                if (altering.Any(table => ReferenceEquals(table.Browser.Connection, browser)))
+                {
+                    notice.Text = Tr("Една от таблиците се променя в момента. Изчакай промяната да завърши.");
+                    return;
+                }
+                if (tabs.Items.OfType<TabItem>().FirstOrDefault(tab => tab.Content is SqlQueryView { IsWriting: true } view && ReferenceEquals(view.Browser.Connection, browser)) is { } writing)
+                {
+                    tabs.SelectedItem = writing;
+                    notice.Text = Tr($"В {TabNames([writing])} още се записва. Изчакай или го прекъсни.");
+                    return;
+                }
+                if (!await CloseEditsAsync(browser))
+                    return;
+                // Прозорците за копиране и връщане са отворени с досегашните права.
+                foreach (var window in transfers.Where(window => window.Uses(browser)).ToArray())
+                    window.Close();
+            }
+            // Междувременно връзката може да е затворена.
+            if (!roots.Any(root => ReferenceEquals(root.Browser, browser)))
+                return;
+            browser.Writable = allow;
+            await ShowWritesAsync(browser);
+            notice.Text = allow ? Tr($"Записът в „{browser.Name}“ е разрешен.") : Tr($"Записът в „{browser.Name}“ е забранен.");
+        }
+        finally
+        {
+            switching = false;
+        }
+    }
+
+    /// <summary>Табовете и менютата на връзката се правят наново с новите права. SQL текстът остава.</summary>
+    private async Task ShowWritesAsync(SqlBrowser browser)
+    {
+        var selected = tabs.SelectedItem as TabItem;
+        List<Task> reading = [];
+        bool Ours(SqlBrowser other) => ReferenceEquals(other.Connection, browser);
+        foreach (var tab in tabs.Items.OfType<TabItem>().ToArray())
+        {
+            switch (tab.Content)
+            {
+                case SqlTableView view when liveTabs.Any(item => item.Value == tab && Ours(item.Key.Browser)):
+                    reading.Add(view.WritesSwitchedAsync());
+                    break;
+                case SqlQueryView view when Ours(view.Browser):
+                    view.ShowContext();
+                    break;
+                case StructureView view when Ours(view.Table.Browser):
+                    Reopen(tab, view.IsNew ? null : () => OpenStructure(view.Table));
+                    break;
+                case RoutineView view when Ours(view.Browser):
+                    Reopen(tab, view.Routine is { } routine ? () => OpenRoutine(routine) : null);
+                    break;
+                case IUsersView view when Ours(view.Browser):
+                    Reopen(tab, () => OpenUsers(view.Browser));
+                    break;
+                case IObjectList list when Ours(list.Browser):
+                    list.Stop();
+                    Reopen(tab, list is TableListView tables ? () => OpenList(tables.Schema) : () => OpenDatabases(list.Browser));
+                    break;
+            }
+        }
+        if (selected is not null && tabs.Items.Contains(selected))
+            tabs.SelectedItem = selected;
+        // Менютата в дървото също зависят от правото на запис.
+        (var template, tree.ItemTemplate) = (tree.ItemTemplate, null);
+        tree.ItemTemplate = template;
+        showActions?.Invoke();
+        FocusTab();
+        await Task.WhenAll(reading);
+
+        void Reopen(TabItem tab, Action? open)
+        {
+            var index = tabs.Items.IndexOf(tab);
+            tabs.Items.Remove(tab);
+            if (open is null)
+                return;
+            open();
+            var fresh = (TabItem)tabs.SelectedItem!;
+            tabs.Items.Remove(fresh);
+            tabs.Items.Insert(index, fresh);
+            tabs.SelectedItem = fresh;
+            if (tab == selected)
+                selected = fresh;
+        }
+    }
+
+    private async Task<bool> CanCloseConnectionAsync(SqlBrowser browser)
+    {
+        if (transfers.FirstOrDefault(window => window.IsRunning && window.Uses(browser)) is { } running)
+        {
+            running.Activate();
+            notice.Text = Tr($"„{running.Title}“ още не е завършило. Изчакай го или го прекъсни.");
+            return false;
+        }
+        if (!await CloseEditsAsync(browser))
+            return false;
         var queries = tabs.Items.OfType<TabItem>().Where(tab => tab.Content is SqlQueryView { HasUnsavedText: true } view && ReferenceEquals(view.Browser.Connection, browser)).ToArray();
         if (queries.Length == 0)
             return true;

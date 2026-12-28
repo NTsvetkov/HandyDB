@@ -48,7 +48,7 @@
   "Правата, които идват през роли, не са показани при самите потребители.": "Permissions that come from roles are not shown on the users themselves.",
   "Запиши {0}…": "Save {0}…",
   "Още нищо не е изпълнено.": "Nothing has been run yet.",
-  "Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“.": "Writing is not allowed for this connection. Turn it on in “Edit connection”.",
+  "Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“.": "Writing is not allowed for this connection. Turn it on from the “Read-only” label at the top right or in “Edit connection”.",
   "Преглед на промените": "Review changes",
   "Изпълни заявката": "Run the statement",
   "Изпълни {0} заявки": "Run {0} statements",
@@ -718,7 +718,7 @@
   "Пусни таблиците върху база или отворена връзка.": "Drop the tables onto a database or an open connection.",
   "Тук не може да се копира.": "Cannot copy here.",
   "Първо отвори връзката „{0}“.": "Open connection “{0}” first.",
-  "Записът не е разрешен за връзка „{0}“. Включи го от „Редактирай връзката“.": "Writing is not allowed for connection “{0}”. Turn it on in “Edit connection”.",
+  "Записът не е разрешен за връзка „{0}“. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“.": "Writing is not allowed for connection “{0}”. Turn it on from the “Read-only” label at the top right or in “Edit connection”.",
   "Това е базата, от която копираш.": "This is the database you are copying from.",
   "Копиране в {0} / {1}": "Copy to {0} / {1}",
   "Копиране на базата в {0} като {1}": "Copy the database to {0} as {1}",
@@ -2091,5 +2091,12 @@
   "Прекъсни връзката": "Disconnect",
   "Връзката „{0}“ е прекъсната.": "Disconnected from “{0}”.",
   "Свързването с „{0}“ е отказано.": "Connecting to “{0}” was cancelled.",
-  "Активна връзка": "Active connection"
+  "Активна връзка": "Active connection",
+  "Щракни, за да забраниш записа във връзката.": "Click to turn writing off for this connection.",
+  "Щракни, за да разрешиш записа във връзката.": "Click to turn writing on for this connection.",
+  "Разрешаване на запис": "Turn writing on",
+  "Да разреша ли записа във връзката „{0}“? Ще може да се променя всичко, за което потребителят има права.\n\nВажи, докато затвориш връзката. Запазената ѝ настройка остава същата.": "Turn writing on for connection “{0}”? Everything the user has privileges for can then be changed.\n\nThis lasts until you close the connection. Its saved setting stays the same.",
+  "В {0} още се записва. Изчакай или го прекъсни.": "{0} is still writing. Wait or cancel it.",
+  "Записът в „{0}“ е разрешен.": "Writing to “{0}” is on.",
+  "Записът в „{0}“ е забранен.": "Writing to “{0}” is off."
 }

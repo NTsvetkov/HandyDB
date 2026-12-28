@@ -171,10 +171,7 @@ internal sealed class SqlServerUsersView : UserControl, IUsersView
         drop.Click += async (_, _) => await DropAsync();
         discard.Click += async (_, _) => await ReloadAsync(ask: false);
         save.Click += async (_, _) => await SaveAsync();
-        var chip = browser.AllowWrites ? Ui.Chip(Tr("Записът е разрешен"), Ui.Icons.Edit, Ui.Warning) : Ui.Chip(Tr("Само за четене"), Ui.Icons.Lock, Ui.Muted);
-        if (!browser.AllowWrites)
-            ToolTip.SetTip(chip, Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."));
-        var toolbar = Ui.Toolbar(Ui.Tools(reload, add, duplicate, drop), Ui.Context(version, chip));
+        var toolbar = Ui.Toolbar(Ui.Tools(reload, add, duplicate, drop), Ui.Context(version, Ui.WriteChip(browser)));
 
         var bottom = new StackPanel { Margin = new Thickness(10, 4, 10, 8), Children = { system, count } };
         var line = new Border { Child = bottom, BorderThickness = new Thickness(0, 1, 0, 0) }.Use(Border.BorderBrushProperty, Ui.Line);

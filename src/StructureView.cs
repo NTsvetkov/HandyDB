@@ -191,11 +191,7 @@ internal sealed partial class StructureView : UserControl, ISaves
                 UpdateControls();
         };
 
-        var writable = table.Browser.AllowWrites;
-        var chip = writable ? Ui.Chip(Tr("Записът е разрешен"), Ui.Icons.Edit, Ui.Warning) : Ui.Chip(Tr("Само за четене"), Ui.Icons.Lock, Ui.Muted);
-        if (!writable)
-            ToolTip.SetTip(chip, Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."));
-        var toolbar = Ui.Toolbar(Ui.Tools(save, stop, add, insert, remove, primary, up, down, reload), Ui.Context($"{table.Browser.Name} / {(table.Browser.Dialect.IsSqlite ? table.Browser.Title(table.Schema) : table.Schema)}", chip));
+        var toolbar = Ui.Toolbar(Ui.Tools(save, stop, add, insert, remove, primary, up, down, reload), Ui.Context($"{table.Browser.Name} / {(table.Browser.Dialect.IsSqlite ? table.Browser.Title(table.Schema) : table.Schema)}", Ui.WriteChip(table.Browser)));
         var statusBar = Ui.StatusBar(status, null);
         DockPanel.SetDock(toolbar, Dock.Top);
         DockPanel.SetDock(statusBar, Dock.Bottom);

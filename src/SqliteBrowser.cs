@@ -273,7 +273,7 @@ internal partial class SqliteBrowser : SqlBrowser
     public override Task<WriteAccess> WriteAccessAsync(SqlTable table, SqlColumn[] columns) => UseAsync(async (connection, token) =>
     {
         if (!AllowRowWrites)
-            return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от „Редактирай връзката“."));
+            return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“."));
         return (await KindAsync(connection, table.Name, token))?.Type switch
         {
             null => new(Tr("няма я"), Tr("Таблицата вече не съществува.")),

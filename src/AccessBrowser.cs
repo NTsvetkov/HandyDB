@@ -13,7 +13,7 @@ internal sealed class AccessBrowser : SqliteBrowser
 {
     private readonly string source;
     private readonly string password;
-    private readonly bool allowRows;
+    private bool allowRows;
     private readonly SemaphoreSlim refreshing = new(1);
     private (long Length, DateTime Written) stamp;
     private Dictionary<string, string> refusals = [];
@@ -30,6 +30,12 @@ internal sealed class AccessBrowser : SqliteBrowser
     public override string NoWrites => Tr("Във файл на Access се записват само редове. Структурата се променя с Access.");
     public override IReadOnlyList<RoutineKind> RoutineKinds => [];
     protected override bool AllowRowWrites => allowRows;
+    public override bool Writable
+    {
+        get => allowRows;
+        // При следващото четене файлът се зарежда наново, за да се види в кои таблици не може да се записва.
+        set => (allowRows, stamp) = (value, default);
+    }
     // Access не различава малки и големи букви в ключовете, затова връзките ги пази библиотеката, а не временният файл.
     protected override bool ChecksKeys => false;
 
