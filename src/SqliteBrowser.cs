@@ -309,6 +309,7 @@ internal partial class SqliteBrowser : SqlBrowser
                         keys[row] = one;
                     return found.Count;
                 },
+                Columns = columns, DeleteBy = (key, row) => SqliteRowWriter.Delete(table, key, row),
                 Finds = async statement =>
                 {
                     await using var command = Command(statement, "");

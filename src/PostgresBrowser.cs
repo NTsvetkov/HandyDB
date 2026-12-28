@@ -374,6 +374,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
             {
                 Save = async (row, statement) => saved[row] = await RowsAsync(statement, fields) is var rows && rows is [var values] ? values : throw Refused(rows.Count),
                 Delete = async (_, statement) => (await RowsAsync(statement, " RETURNING 1")).Count,
+                Columns = columns, DeleteBy = (key, row) => PostgresRowWriter.Delete(table, key, row),
                 Finds = async statement => (await RowsAsync(statement, "")).Count > 0,
                 Run = async sql =>
                 {

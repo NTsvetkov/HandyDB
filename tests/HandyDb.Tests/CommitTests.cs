@@ -28,7 +28,7 @@ public sealed class CommitTests
         }
         async Task Clean()
         {
-            foreach (var name in new[] { "commit_rows", "commit_tree" })
+            foreach (var name in new[] { "commit_rows", "commit_tree", "commit_loose", "commit_journal" })
                 try
                 {
                     await browser.ExecuteAsync(schema, SqlScript.Plan("DROP TABLE " + name, browser.Dialect), new Problems([]), default);
@@ -113,6 +113,27 @@ public sealed class CommitTests
             await Run("DELETE FROM commit_tree WHERE id = 9");
             await Assert.ThrowsAnyAsync<InvalidOperationException>(() => browser.WriteRowsAsync(table, columns, new(rows, [])));
             Assert.Equal(["4 -"], await Stored("commit_tree"));
+
+            // Изтриването на родителя променя децата му, но и те се изтриват. Ред 5 сочи към следващ, а 6 и 7 един към друг.
+            await Run("CREATE TABLE commit_loose (id INT NOT NULL PRIMARY KEY, parent INT, FOREIGN KEY (parent) REFERENCES commit_loose (id) ON DELETE SET NULL)");
+            foreach (var row in new[] { "1, NULL", "2, 1", "3, 2", "4, NULL", "8, 4", "5, 8", "6, NULL", "7, 6" })
+                await Run($"INSERT INTO commit_loose VALUES ({row})");
+            await Run("UPDATE commit_loose SET parent = 7 WHERE id = 6");
+            (table, columns, rows) = await Load("commit_loose");
+            await Assert.ThrowsAnyAsync<InvalidOperationException>(() => browser.WriteRowsAsync(table, columns, new([rows[5], rows[6]], [])));
+            Assert.Equal(8, (await Stored("commit_loose")).Length);
+            await browser.WriteRowsAsync(table, columns, new([rows[0], rows[1], rows[2], rows[4], rows[3], rows[7]], []));
+            Assert.Equal(["6 7", "7 6"], await Stored("commit_loose"));
+
+            if (kind is not ("mariadb" or "mysql"))
+                return;
+            // Записаното от тригер в MyISAM остава. Не бива нито да се повтори, нито да се премълчи.
+            await Run("CREATE TABLE commit_journal (id INT) ENGINE=MyISAM");
+            await Run("CREATE TRIGGER commit_log AFTER INSERT ON commit_tree FOR EACH ROW INSERT INTO commit_journal VALUES (NEW.id)");
+            (table, columns, _) = await Load("commit_tree");
+            await Assert.ThrowsAsync<LeftoverException>(() => browser.WriteRowsAsync(table, columns, new([], [New("20", null), New("4", null)])));
+            Assert.Equal(["4 -"], await Stored("commit_tree"));
+            Assert.Equal("1", (await browser.QueryAsync(schema, "SELECT COUNT(*) FROM commit_journal", default)).Rows[0][0]);
         }
         finally
         {
@@ -160,6 +181,21 @@ public sealed class CommitTests
             await browser.WriteRowsAsync(table, columns, new([rows[0]], [added, rows[1]]));
             Assert.Equal(["и3", "нов", "пак"], Names());
             Assert.Equal(["пак", "нов", "и3"], (await Load()).Select(row => row.Values[1]));
+
+            // За Access ключовете „ABC“ и „abc“ са един и същ.
+            browser.Disconnect();
+            using (var database = Database.Open(file, new DatabaseOpenOptions { ReadOnly = false }))
+                database.CreateTable("Кодове", [new ColumnDefinition("код", DataType.Text) { MaxLength = 5 }, new ColumnDefinition("част", DataType.Int32)], "код", "част")
+                    .Insert(new Row { ["код"] = "ABC", ["част"] = 1 });
+            browser = new AccessBrowser("Тест", file, allowRows: true);
+            table = new SqlTable(browser, "main", "Кодове");
+            columns = await browser.ColumnsAsync(table);
+            rows = await Load();
+            added = new DemoRow(new string?[2], isNew: true);
+            added.Set(0, "abc");
+            added.Set(1, "1");
+            await browser.WriteRowsAsync(table, columns, new([rows[0]], [added]));
+            Assert.Equal("abc", (await Load()).Single().Values[0]);
 
             string[] Names()
             {

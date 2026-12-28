@@ -2225,5 +2225,6 @@
   "Изрежи": "Cut",
   "Постави": "Paste",
   "Празен текст": "Empty text",
-  "Върни стойността": "Restore the value"
+  "Върни стойността": "Restore the value",
+  "Редовете не са записани, но тригер е променил друга таблица, в която сървърът не може да отменя (например MyISAM). Промените там остават. Провери я, преди да опиташ пак. Причина: {0}": "The rows were not saved, but a trigger changed another table where the server cannot undo writes (for example MyISAM). The changes there remain. Check it before you try again. Reason: {0}"
 }

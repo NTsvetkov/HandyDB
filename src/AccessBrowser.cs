@@ -357,9 +357,10 @@ internal sealed class AccessBrowser : SqliteBrowser
             {
                 // Прочита се наново от диска, преди да замести истинския файл.
                 var target = database.GetTable(table.Name);
-                // Нов ред може да е получил ключа на изтрит.
-                var present = batch.Saved.Select(row => Name(keys[row])).ToHashSet();
-                if (done.Any(row => (target.FindRowByPrimaryKey(Key(target, keys[row])) is null) == present.Contains(Name(keys[row]))) || target.Rows.LongCount() != target.RowCount)
+                RowId? Place(DemoRow row) => target.FindRowByPrimaryKey(Key(target, keys[row]))?.Id;
+                // Нов ред може да е получил ключа на изтрит. Кои ключове са еднакви, решава индексът: за Access „ABC“ и „abc“ са едно.
+                var present = batch.Saved.Select(Place).ToHashSet();
+                if (present.Contains(null) || batch.Deleted.Any(row => keys.ContainsKey(row) && Place(row) is { } found && !present.Contains(found)) || target.Rows.LongCount() != target.RowCount)
                     throw new InvalidOperationException(Tr("Проверката на записания файл не мина. Нищо не е записано."));
             }
             token.ThrowIfCancellationRequested();
@@ -384,8 +385,6 @@ internal sealed class AccessBrowser : SqliteBrowser
         {
             File.Delete(copy);
         }
-
-        static string Name(object[] key) => string.Join('\0', key.Select(part => Convert.ToString(part, CultureInfo.InvariantCulture)));
 
         void CopyTo(string file)
         {

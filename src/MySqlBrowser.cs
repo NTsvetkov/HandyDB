@@ -11,7 +11,7 @@ namespace HandyDb;
 internal sealed record TableChange(string From, string To, string Question, string Sql);
 
 /// <summary>Част от редовете вече са в базата и не могат да се върнат.</summary>
-internal sealed class PartialWriteException(int done, string message, Exception inner) : InvalidOperationException(message, inner)
+internal sealed class PartialWriteException(int done, string message, Exception inner) : OutcomeException(message, inner)
 {
     public int Done => done;
 }
@@ -421,7 +421,8 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         await using var connection = await OpenForWriteAsync(table, columns, withoutRollback: false);
         await using var transaction = await connection.BeginTransactionAsync(token);
         Dictionary<DemoRow, string?[]> saved = [];
-        await batch.RunAsync(new RowCommands
+        var leftover = false;
+        var commands = new RowCommands
         {
             Save = async (row, statement) => saved[row] = await SaveOneAsync(connection, transaction, table, columns, row, statement, withoutRollback: false),
             Delete = async (_, statement) =>
@@ -429,6 +430,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
                 await using var command = Command(connection, transaction, statement);
                 return await command.ExecuteNonQueryAsync(token);
             },
+            Columns = columns, DeleteBy = (key, row) => RowWriter.Delete(table, key, row),
             Finds = async statement =>
             {
                 // Така се вижда последното състояние, а не това от началото на транзакцията.
@@ -439,15 +441,48 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             {
                 await using var command = new MySqlCommand(sql, connection, transaction);
                 await command.ExecuteNonQueryAsync(token);
+                // Второ минаване би повторило записаното от тригера.
+                if (sql.StartsWith("ROLLBACK", StringComparison.Ordinal) && (leftover |= await IncompleteAsync(transaction)))
+                    throw new InvalidOperationException(NotAffected);
             },
             DependsOnOthers = error => error is MySqlException { ErrorCode: MySqlErrorCode.DuplicateKeyEntry or MySqlErrorCode.RowIsReferenced or
                 MySqlErrorCode.RowIsReferenced2 or MySqlErrorCode.NoReferencedRow or MySqlErrorCode.NoReferencedRow2 },
             Refused = _ => new InvalidOperationException(NotAffected)
-        });
+        };
+        try
+        {
+            await batch.RunAsync(commands);
+        }
+        catch (Exception error) when (error is MySqlException or InvalidOperationException)
+        {
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                leftover |= await IncompleteAsync(null);
+            }
+            catch (Exception broken) when (broken is MySqlException or InvalidOperationException)
+            {
+                // Връзката я няма и сървърът сам отменя незавършеното.
+            }
+            if (leftover)
+                throw new LeftoverException(error);
+            throw;
+        }
         await batch.CommitAsync(() => transaction.CommitAsync(CancellationToken.None),
             error => error is MySqlException { SqlState: { } state } && !state.StartsWith("08", StringComparison.Ordinal));
         foreach (var row in batch.Saved)
             row.Accept(saved[row]);
+
+        // Сървърът предупреждава, когато в отменената част е писано и в таблица без отмяна.
+        async Task<bool> IncompleteAsync(MySqlTransaction? current)
+        {
+            await using var command = new MySqlCommand("SHOW WARNINGS", connection, current);
+            await using var reader = await command.ExecuteReaderAsync(CancellationToken.None);
+            while (await reader.ReadAsync(CancellationToken.None))
+                if (reader.GetInt32(1) == 1196)
+                    return true;
+            return false;
+        }
     }
 
     public override async Task SaveRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false)

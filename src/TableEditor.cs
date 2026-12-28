@@ -1067,7 +1067,7 @@ internal sealed partial class TableEditor : UserControl, ISaves
                 Remove(stored[..partial.Done]);
                 Select(new Cell(Math.Clamp(first, 0, pageRows.Count - 1), current.Column));
             }
-            Report((error is PartialWriteException or UnknownOutcomeException ? "" : Tr("Изтриването не успя: ")) + error.Message);
+            Report((error is OutcomeException ? "" : Tr("Изтриването не успя: ")) + error.Message);
         }
         finally
         {
@@ -1226,7 +1226,7 @@ internal sealed partial class TableEditor : UserControl, ISaves
                 Refresh();
             // Повечето съобщения вече завършват така, а тук то е в началото.
             var reason = error.Message.Replace(Tr("Нищо не е записано."), "").Trim();
-            Report(error is UnknownOutcomeException ? error.Message
+            Report(error is OutcomeException ? error.Message
                 : place < 0 ? Tr($"Нищо не е записано. {reason}")
                 : pageRows[place].IsNew ? Tr($"Нищо не е записано. Нов ред: {reason}")
                 : Tr($"Нищо не е записано. Ред {liveOffset + place + 1}: {reason}"));
@@ -1263,7 +1263,7 @@ internal sealed partial class TableEditor : UserControl, ISaves
                                           InvalidOperationException or OperationCanceledException or FormatException)
             {
                 Refresh();
-                Report((error is PartialWriteException or UnknownOutcomeException ? "" : Tr("Записът не успя: ")) + error.Message);
+                Report((error is OutcomeException ? "" : Tr("Записът не успя: ")) + error.Message);
                 return false;
             }
             finally
