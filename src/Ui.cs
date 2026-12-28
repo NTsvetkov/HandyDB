@@ -103,6 +103,7 @@ internal static class Ui
         public const string Search = "M 7,2.5 A 4.5,4.5 0 1 1 7,11.5 A 4.5,4.5 0 1 1 7,2.5 M 10.5,10.5 L 14,14";
         public const string Export = "M 8,2.5 V 10 M 5,7 L 8,10 L 11,7 M 2.5,10.5 V 13.5 H 13.5 V 10.5";
         public const string History = "M 3,8 A 5,5 0 1 0 4.5,4.4 M 4.5,2 V 4.6 H 7 M 8,5.5 V 8.3 L 10,9.5";
+        public const string Info = "M 8,2 A 6,6 0 1 1 8,14 A 6,6 0 1 1 8,2 M 8,7.3 V 11 M 8,4.8 V 5.3";
         public const string Lock = "M 4,7.5 H 12 V 13 H 4 Z M 5.5,7.5 V 5.5 A 2.5,2.5 0 0 1 10.5,5.5 V 7.5";
         public const string User = "M 8,2.5 A 2.75,2.75 0 1 1 8,8 A 2.75,2.75 0 1 1 8,2.5 M 2.75,14 C 2.75,11.3 5,10 8,10 S 13.25,11.3 13.25,14";
         public const string Server = "M 2.5,3 H 13.5 V 7 H 2.5 Z M 2.5,9 H 13.5 V 13 H 2.5 Z M 5,5 H 5.5 M 5,11 H 5.5";

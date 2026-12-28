@@ -19,6 +19,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - Надписът „Само за четене“ горе вдясно вече е бутон, който разрешава и забранява записа в отворената връзка, без да я затваря.
 - SQL табът отваря и записва `.sql` файлове от бутона **Файл** или с Ctrl+O и Ctrl+S.
 - **Събирай промените** в таблицата: променяш, добавяш и изтриваш колкото искаш редове, а към базата тръгват чак със **Запиши всички**, заедно в една транзакция. При грешка не се записва нищо и програмата отива на реда, който я е предизвикал. Таблиците MyISAM и Aria не могат да отменят записа, затова при тях го няма.
+- **Информация за базата**, **схемата**, **таблицата** и **изгледа** в менюто с десен бутон: тип, кодировка, брой редове, размер, ключове и каквото друго дава съответният вид база. За отворена таблица има и бутон над данните.
 
 **English**
 
@@ -31,6 +32,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - The “Read-only” label at the top right is now a button that turns writing on and off for the open connection, without closing it.
 - The SQL tab opens and saves `.sql` files, from the **File** button or with Ctrl+O and Ctrl+S.
 - **Collect changes** in a table: change, add and delete as many rows as you like, and nothing goes to the database until **Save all**, which writes everything in one transaction. If there is an error, nothing is saved and the program goes to the row that caused it. MyISAM and Aria tables cannot undo a write, so they do not have this.
+- **Database**, **schema**, **table** and **view information** in the right-click menu: type, character set, number of rows, size, keys and whatever else that kind of database provides. An open table also has a button above the data.
 
 ## 1.1.0 (2026-12-28)
 

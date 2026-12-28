@@ -18,6 +18,7 @@ internal sealed class AccessBrowser : SqliteBrowser
     private (long Length, DateTime Written) stamp;
     private Dictionary<string, string> refusals = [];
     private bool backedUp;
+    private string format = "";
 
     public AccessBrowser(string name, string path, string password = "", bool allowRows = false) : base(name, AccessCache.NewFile())
     {
@@ -45,6 +46,14 @@ internal sealed class AccessBrowser : SqliteBrowser
     {
         base.Disconnect();
         AccessCache.Delete(path);
+    }
+
+    protected override Task AddFileInfoAsync(SqliteConnection connection, InfoLines lines, CancellationToken token)
+    {
+        lines.Add(Tr("Версия на файла"), format.Replace("Access", "Access "));
+        lines.Add(Tr("Кодировка"), format == "Access97" ? Tr("кодова страница на Windows") : "Unicode");
+        lines.Add(Tr("Парола"), password.Length > 0 ? Tr("да") : Tr("не"));
+        return Task.CompletedTask;
     }
 
     // Таблица без ключ няма как да посочи ред и тук, защото скритият номер е само на временния файл.
@@ -124,6 +133,7 @@ internal sealed class AccessBrowser : SqliteBrowser
     private Dictionary<string, string> Import(string file, CancellationToken token)
     {
         using var database = Open(source, write: false);
+        format = database.FileFormat.ToString();
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Pooling = false, ForeignKeys = false }.ConnectionString);
         connection.Open();
         void Run(string sql)
@@ -143,7 +153,7 @@ internal sealed class AccessBrowser : SqliteBrowser
             foreach (var table in tables)
             {
                 token.ThrowIfCancellationRequested();
-                if (database.FileFormat.ToString() == "Access97")
+                if (format == "Access97")
                     refused[table.Name] = Tr("Файловете от Access 97 са само за четене.");
                 else if (HasRule(table.Properties))
                     refused[table.Name] = Tr("Таблицата има правило за проверка, което само Access може да изчисли.");

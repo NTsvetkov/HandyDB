@@ -29,6 +29,8 @@ internal sealed partial class MainWindow
                 items.Add(table);
                 foreach (var kind in place.Browser.RoutineKinds)
                     items.Add(NewItem(place, kind));
+                items.Add(InfoItem(place.Browser is PostgresBrowser or SqlServerBrowser ? Tr("Информация за схемата") : Tr("Информация за базата"),
+                    () => new InfoWindow(place.Browser, place.Name, place.Browser.Dialect.IsSqlite ? place.Browser.Title(place.Name) : place.Name)));
             }
             if (node.SqlSchema is { Browser: MySqlBrowser owner } database)
             {
@@ -112,6 +114,8 @@ internal sealed partial class MainWindow
                 structure.Click += (_, _) => OpenStructure(any);
                 items.Add(structure);
             }
+            if (node.LiveTable is { } described)
+                items.Add(InfoItem(node.Routine is null ? Tr("Информация за таблицата") : Tr("Информация за изгледа"), () => new InfoWindow(described)));
             if (node.LiveTable is { Browser: MySqlBrowser } live && node.Routine is null)
             {
                 var engine = new MenuItem { Header = Tr("Смени типа (MyISAM / InnoDB)…"), IsEnabled = live.Browser.AllowWrites };
@@ -136,6 +140,7 @@ internal sealed partial class MainWindow
             var query = new MenuItem { Header = Tr("Нов SQL таб") };
             query.Click += (_, _) => OpenQuery(new SqlSchema(server, server.QuerySchema("public")));
             items.Add(query);
+            items.Add(InfoItem(Tr("Информация за базата"), () => new InfoWindow(server, null, node.Label)));
         }
         if (node.Database is SqlServerBrowser sqlServer)
             foreach (var item in new Control[] {
@@ -168,6 +173,14 @@ internal sealed partial class MainWindow
         var names = tables.Select(item => item.Name).ToArray();
         return [BackupItem(Tr("Копие на избраните в .sql…"), schema.Browser, schema.Name, names), new Separator(),
             DropItem(Tr("Изтрий избраните…"), schema.Browser, schema.Name, names)];
+    }
+
+    private MenuItem InfoItem(string header, Func<InfoWindow> window)
+    {
+        var item = new MenuItem { Header = header };
+        // Не е модален, за да може да се сравнят две таблици или бази.
+        item.Click += (_, _) => window().Show(this);
+        return item;
     }
 
     private MenuItem NewItem(SqlSchema place, RoutineKind kind)

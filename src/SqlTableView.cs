@@ -145,6 +145,13 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
                 table.Browser is MySqlBrowser browser ? (path, progress, token) => browser.ExportSqlAsync(table, columns,
                     exportSort, exportDescending, exportFilter, path, progress, token) : null);
         }));
+        var info = Ui.IconButton(Ui.Icons.Info, Tr("Информация за таблицата"));
+        info.Click += (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is Window owner)
+                new InfoWindow(table).Show(owner);
+        };
+        tools.Children.Add(info);
         ShowContext();
         var pager = Ui.Row(previous, range, next, sizes, Ui.MutedText(Tr("реда")));
 
