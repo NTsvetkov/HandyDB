@@ -29,6 +29,12 @@ public class AccessTests
             var log = new SqlTable(browser, "main", "Дневник");
             Assert.NotNull((await browser.WriteAccessAsync(log, await browser.ColumnsAsync(log))).Reason);
 
+            // Записът се сменя и при отворена връзка.
+            browser.Writable = false;
+            Assert.NotNull((await browser.WriteAccessAsync(table, columns)).Reason);
+            browser.Writable = true;
+            Assert.Null((await browser.WriteAccessAsync(table, columns)).Reason);
+
             var added = new DemoRow(new string?[columns.Length], isNew: true);
             added.Set(1, "Мария");
             added.Set(2, "2.25");
