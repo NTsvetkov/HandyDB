@@ -2098,5 +2098,21 @@
   "Да разреша ли записа във връзката „{0}“? Ще може да се променя всичко, за което потребителят има права.\n\nВажи, докато затвориш връзката. Запазената ѝ настройка остава същата.": "Turn writing on for connection “{0}”? Everything the user has privileges for can then be changed.\n\nThis lasts until you close the connection. Its saved setting stays the same.",
   "В {0} още се записва. Изчакай или го прекъсни.": "{0} is still writing. Wait or cancel it.",
   "Записът в „{0}“ е разрешен.": "Writing to “{0}” is on.",
-  "Записът в „{0}“ е забранен.": "Writing to “{0}” is off."
+  "Записът в „{0}“ е забранен.": "Writing to “{0}” is off.",
+  "Файл": "File",
+  "Отваря и записва SQL текста като файл": "Opens and saves the SQL text as a file",
+  "Отвори…": "Open…",
+  "Запиши като…": "Save as…",
+  "Отворен е {0} ({1}).": "Opened {0} ({1}).",
+  "Отваряне на SQL файл": "Open an SQL file",
+  "Файлът не беше отворен:": "The file was not opened:",
+  "Записване на SQL файл": "Save the SQL file",
+  "Файлът е променен": "The file has changed",
+  "Друга програма е променила или изтрила {0}, след като е отворен тук. Да запиша ли текста от таба на негово място?": "Another program changed or deleted {0} after it was opened here. Save the text from the tab over it?",
+  "Записано в {0}. Има знаци извън {1}, затова файлът вече е {2}.": "Saved to {0}. It has characters outside {1}, so the file is now {2}.",
+  "Записано в {0}.": "Saved to {0}.",
+  "Файлът не беше записан:": "The file was not saved:",
+  "Има незаписани промени в „{0}“. Да ги запиша ли?": "There are unsaved changes in “{0}”. Save them?",
+  "Файлът е над 5 MB. Такъв се изпълнява от менюто на базата с „Върни от .sql файл…“.": "The file is over 5 MB. Run such a file from the database menu with “Restore from a .sql file…”.",
+  "Файлът не е текстов.": "This is not a text file."
 }

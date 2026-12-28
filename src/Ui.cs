@@ -108,6 +108,7 @@ internal static class Ui
         public const string Server = "M 2.5,3 H 13.5 V 7 H 2.5 Z M 2.5,9 H 13.5 V 13 H 2.5 Z M 5,5 H 5.5 M 5,11 H 5.5";
         public const string Check = "M 3.5,8.5 L 6.5,11.5 L 12.5,4.5";
         public const string Minus = "M 3.5,8 H 12.5";
+        public const string File = "M 4,2 H 9.5 L 12.5,5 V 14 H 4 Z M 9.5,2 V 5 H 12.5";
         public const string Edit = "M 3,13 L 3.5,10 L 10.5,3 L 13,5.5 L 6,12.5 Z";
         public const string Settings = "M 2.5,5 H 8 M 12,5 H 13.5 M 8,5 A 2,2 0 1 0 12,5 A 2,2 0 1 0 8,5 M 2.5,11 H 4 M 8,11 H 13.5 M 4,11 A 2,2 0 1 0 8,11 A 2,2 0 1 0 4,11";
     }

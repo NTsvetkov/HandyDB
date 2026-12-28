@@ -1157,8 +1157,9 @@ internal sealed partial class MainWindow : Window
     private async Task<bool> ConfirmCloseAsync()
     {
         var all = tabs.Items.OfType<TabItem>().ToArray();
-        var tables = all.Where(tab => EditorOf(tab)?.CountChanges() > 0).ToArray();
-        var queries = all.Where(tab => tab.Content is SqlQueryView { HasUnsavedText: true, IsWriting: false }).ToArray();
+        // И незаписаните SQL файлове, защото и те могат да се запишат преди затварянето.
+        var tables = all.Where(tab => EditorOf(tab)?.CountChanges() > 0 || tab.Content is SqlQueryView { HasUnsavedFile: true }).ToArray();
+        var queries = all.Where(tab => tab.Content is SqlQueryView { HasUnsavedText: true, IsWriting: false, File: null }).ToArray();
         var writing = all.Where(tab => tab.Content is SqlQueryView { IsWriting: true }).ToArray();
         var structures = all.Where(tab => tab.Content is StructureView { HasChanges: true }).ToArray();
         var users = all.Where(tab => tab.Content is IUsersView { HasChanges: true }).ToArray();
@@ -1180,7 +1181,7 @@ internal sealed partial class MainWindow : Window
             return answer == false;
         foreach (var tab in tables)
         {
-            if (await EditorOf(tab)!.SaveChangesAsync())
+            if (await (tab.Content is SqlQueryView view ? view.SaveFileAsync() : EditorOf(tab)!.SaveChangesAsync()))
                 continue;
             // Причината е в лентата за състояние на този таб.
             tabs.SelectedItem = tab;
@@ -2005,7 +2006,15 @@ internal sealed partial class MainWindow : Window
         }
         if (!await CloseEditsAsync(browser))
             return false;
-        var queries = tabs.Items.OfType<TabItem>().Where(tab => tab.Content is SqlQueryView { HasUnsavedText: true } view && ReferenceEquals(view.Browser.Connection, browser)).ToArray();
+        foreach (var tab in tabs.Items.OfType<TabItem>().ToArray())
+        {
+            if (tab.Content is not SqlQueryView { HasUnsavedFile: true } edited || !ReferenceEquals(edited.Browser.Connection, browser))
+                continue;
+            tabs.SelectedItem = tab;
+            if (!await edited.CloseFileAsync())
+                return false;
+        }
+        var queries = tabs.Items.OfType<TabItem>().Where(tab => tab.Content is SqlQueryView view && (view.IsWriting || view.File is null && view.HasUnsavedText) && ReferenceEquals(view.Browser.Connection, browser)).ToArray();
         if (queries.Length == 0)
             return true;
         tabs.SelectedItem = queries[0];
@@ -2402,11 +2411,22 @@ internal sealed partial class MainWindow : Window
         }
     }
 
-    private void OpenQuery(SqlSchema schema)
+    private void OpenQuery(SqlSchema schema, SqlTextFile? file = null)
     {
         var (browser, name) = (schema.Browser, schema.Browser.QuerySchema(schema.Name));
         schema = schema with { Name = name };
-        var view = new SqlQueryView(browser, name, () => SqlChangedAsync(browser, name));
+        var view = new SqlQueryView(browser, name, () => SqlChangedAsync(browser, name))
+        {
+            ShowOpened = path =>
+            {
+                if (tabs.Items.OfType<TabItem>().FirstOrDefault(item => item.Content is SqlQueryView { File: { } opened } && opened.Is(path)) is not { } existing)
+                    return false;
+                tabs.SelectedItem = existing;
+                FocusTab();
+                return true;
+            },
+            OpenInNew = opened => OpenQuery(schema, opened)
+        };
         TabItem? tab = null;
         tab = CreateClosableTab($"SQL {nextQueryNumber++}", schema.Browser.Title(schema.Name), schema.Browser.Name, Ui.Icons.Run, view, async () =>
         {
@@ -2415,6 +2435,16 @@ internal sealed partial class MainWindow : Window
             view.Stop();
             RemoveTab(tab!);
         });
+        view.FileChanged += () =>
+        {
+            if (view.File is not { } shown)
+                return;
+            tab.Tag = (TabTitle)tab.Tag! with { Name = shown.Name + (view.HasUnsavedFile ? " *" : "") };
+            ToolTip.SetTip(tab, $"{browser.Name} / {browser.Title(name)}\n{shown.Path}");
+            RefreshTitles();
+        };
+        if (file is not null)
+            view.Show(file);
         tabs.Items.Add(tab);
         tabs.SelectedItem = tab;
         Avalonia.Threading.Dispatcher.UIThread.Post(view.FocusEditor);

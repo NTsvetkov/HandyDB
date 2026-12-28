@@ -5,12 +5,13 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
 
 namespace HandyDb;
 
-internal sealed class SqlQueryView : UserControl, ISearches
+internal sealed class SqlQueryView : UserControl, ISearches, ISaves
 {
     public SqlBrowser Browser { get; }
     private readonly string schema;
@@ -31,6 +32,19 @@ internal sealed class SqlQueryView : UserControl, ISearches
     private readonly TabItem messagesTab = Ui.Tab(Tr("Съобщения"), null, result: true);
     private CancellationTokenSource? running;
     private readonly Func<Task>? changed;
+    private readonly Button files = Ui.Button(Tr("Файл"), Ui.Icons.File, tip: Tr("Отваря и записва SQL текста като файл"));
+    private SqlTextFile? file;
+    private bool saving;
+
+    /// <summary>Файлът, от който е текстът, ако има такъв.</summary>
+    public SqlTextFile? File => file;
+    public bool HasUnsavedFile => file is not null && !editor.Document.UndoStack.IsOriginalFile;
+    /// <summary>Сменен е файлът или това дали е записан.</summary>
+    public event Action? FileChanged;
+    /// <summary>Показва таба, в който файлът вече е отворен. False, ако няма такъв.</summary>
+    public Func<string, bool>? ShowOpened { get; init; }
+    /// <summary>Отваря файла в нов таб.</summary>
+    public Action<SqlTextFile>? OpenInNew { get; init; }
     /// <summary>В момента се изпълнява запис.</summary>
     public bool IsWriting { get; private set; }
 
@@ -66,12 +80,42 @@ internal sealed class SqlQueryView : UserControl, ISearches
             copy.IsVisible = results.SelectedItem is TabItem { Content: TableEditor };
             export.IsVisible = results.SelectedItem is TabItem { Content: TableEditor { Tag: string } };
         };
-        var toolbar = Ui.Toolbar(Ui.Tools(run, cancel, format, history, Ui.MutedText(Tr("Ctrl+Enter или F5"))),
+        var toolbar = Ui.Toolbar(Ui.Tools(run, cancel, format, history, files, Ui.MutedText(Tr("Ctrl+Enter или F5"))),
             context);
         ShowContext();
         run.Click += async (_, _) => await RunAsync();
         cancel.Click += (_, _) => Stop();
         format.Click += (_, _) => FormatSql();
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        void AddFile(string label, KeyGesture gesture, Func<Task> action)
+        {
+            var item = new MenuItem { Header = label, InputGesture = gesture };
+            item.Click += async (_, _) => await action();
+            menu.Items.Add(item);
+        }
+        AddFile(Tr("Отвори…"), new KeyGesture(Key.O, KeyModifiers.Control), OpenFileAsync);
+        AddFile(Tr("Запиши"), new KeyGesture(Key.S, KeyModifiers.Control), SaveAsync);
+        AddFile(Tr("Запиши като…"), new KeyGesture(Key.S, KeyModifiers.Control | KeyModifiers.Shift), () => SaveFileAsync(choose: true));
+        files.Flyout = menu;
+        // Ctrl+S идва от прозореца.
+        AddHandler(KeyDownEvent, async (_, e) =>
+        {
+            if (e.Key == Key.O && e.KeyModifiers == KeyModifiers.Control)
+            {
+                e.Handled = true;
+                await OpenFileAsync();
+            }
+            else if (e.Key == Key.S && e.KeyModifiers == (KeyModifiers.Control | KeyModifiers.Shift))
+            {
+                e.Handled = true;
+                await SaveFileAsync(choose: true);
+            }
+        }, RoutingStrategies.Tunnel);
+        editor.Document.UndoStack.PropertyChanged += (_, e) =>
+        {
+            if (file is not null && e.PropertyName == nameof(AvaloniaEdit.Document.UndoStack.IsOriginalFile))
+                FileChanged?.Invoke();
+        };
         history.Click += async (_, _) => await ShowHistoryAsync();
         editor.AddHandler(KeyDownEvent, async (_, e) =>
         {
@@ -281,7 +325,114 @@ internal sealed class SqlQueryView : UserControl, ISearches
 
     public void Stop() => running?.Cancel();
 
-    public bool HasUnsavedText => IsWriting || editor.Text.Trim() is { Length: > 0 } text && text != inHistory;
+    /// <summary>Показва текста на файла вместо сегашния.</summary>
+    public void Show(SqlTextFile opened)
+    {
+        completion?.Hide();
+        editor.Text = opened.Text;
+        file = opened;
+        editor.Document.UndoStack.MarkAsOriginalFile();
+        status.Text = Tr($"Отворен е {opened.Path} ({opened.EncodingName}).");
+        FileChanged?.Invoke();
+    }
+
+    private static readonly FilePickerFileType[] FileTypes = [new("SQL") { Patterns = ["*.sql"] }, new(Tr("Всички файлове")) { Patterns = ["*"] }];
+
+    private async Task OpenFileAsync()
+    {
+        completion?.Hide();
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage)
+            return;
+        var chosen = await storage.OpenFilePickerAsync(new FilePickerOpenOptions { Title = Tr("Отваряне на SQL файл"), FileTypeFilter = FileTypes });
+        if (chosen.Count > 0 && chosen[0].TryGetLocalPath() is { } path)
+            await OpenFileAsync(path);
+    }
+
+    /// <summary>Отваря файла тук, ако редакторът е празен, а иначе в нов таб.</summary>
+    public async Task OpenFileAsync(string path)
+    {
+        if (ShowOpened?.Invoke(path) == true)
+            return;
+        try
+        {
+            var opened = await Task.Run(() => SqlTextFile.Read(path));
+            if (OpenInNew is null || file is null && !IsWriting && string.IsNullOrWhiteSpace(editor.Text))
+            {
+                Show(opened);
+                FocusEditor();
+            }
+            else
+                OpenInNew(opened);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        {
+            status.Text = Tr("Файлът не беше отворен: ") + error.Message;
+        }
+    }
+
+    public Task SaveAsync() => SaveFileAsync();
+
+    /// <summary>Записва текста във файла му. Ако още няма файл или choose е true, първо пита къде.</summary>
+    public async Task<bool> SaveFileAsync(bool choose = false)
+    {
+        if (saving || TopLevel.GetTopLevel(this) is not Window owner)
+            return false;
+        saving = true;
+        try
+        {
+            var path = file?.Path;
+            if (choose || path is null)
+            {
+                var chosen = await owner.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = Tr("Записване на SQL файл"), SuggestedFileName = file?.Name ?? Tr("заявка") + ".sql", DefaultExtension = "sql",
+                    ShowOverwritePrompt = true, FileTypeChoices = FileTypes
+                });
+                path = chosen?.TryGetLocalPath();
+                if (path is null)
+                    return false;
+            }
+            else if (file!.ChangedOnDisk && !await Ui.ConfirmAsync(owner, Tr("Файлът е променен"),
+                Tr($"Друга програма е променила или изтрила {path}, след като е отворен тук. Да запиша ли текста от таба на негово място?"), Tr("Запиши")))
+                return false;
+            var (text, version, previous) = (editor.Text, editor.Document.Version, file);
+            var saved = await Task.Run(() => SqlTextFile.Write(path, text, previous));
+            file = saved;
+            // Докато дискът пише, човекът може да е продължил с текста.
+            if (editor.Document.Version.CompareAge(version) == 0)
+                editor.Document.UndoStack.MarkAsOriginalFile();
+            else
+                editor.Document.UndoStack.DiscardOriginalFileMarker();
+            status.Text = previous is not null && previous.EncodingName != saved.EncodingName
+                ? Tr($"Записано в {saved.Path}. Има знаци извън {previous.EncodingName}, затова файлът вече е {saved.EncodingName}.")
+                : Tr($"Записано в {saved.Path}.");
+            FileChanged?.Invoke();
+            return true;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            status.Text = Tr("Файлът не беше записан: ") + error.Message;
+            return false;
+        }
+        finally
+        {
+            saving = false;
+        }
+    }
+
+    /// <summary>Пита за незаписания файл. Връща true, ако е записан или промените не са нужни.</summary>
+    public async Task<bool> CloseFileAsync() => !HasUnsavedFile || TopLevel.GetTopLevel(this) is not Window owner ||
+        await Ui.AskSaveAsync(owner, Tr($"Има незаписани промени в „{file!.Name}“. Да ги запиша ли?")) switch
+        {
+            true => await SaveFileAsync(),
+            false => true,
+            null => false
+        };
+
+    /// <summary>Затварянето би загубило текст: незаписан файл или заявка, която не е в историята.</summary>
+    public bool HasUnsavedText => IsWriting || (file is null ? HasUnsavedQuery : HasUnsavedFile);
+
+    private bool HasUnsavedQuery => editor.Text.Trim() is { Length: > 0 } text && text != inHistory;
 
     /// <summary>Изпълнената заявка остава в историята. За друг текст пита, защото затварянето го губи.</summary>
     public async Task<bool> CloseAsync()
@@ -289,6 +440,13 @@ internal sealed class SqlQueryView : UserControl, ISearches
         if (IsWriting)
         {
             status.Text = Tr("Още се записва. Изчакай или натисни „Прекъсни“, за да видиш какво е останало.");
+            return false;
+        }
+        if (file is not null)
+        {
+            if (await CloseFileAsync())
+                return true;
+            FocusEditor();
             return false;
         }
         if (!HasUnsavedText || TopLevel.GetTopLevel(this) is not Window owner ||

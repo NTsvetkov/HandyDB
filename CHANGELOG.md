@@ -17,6 +17,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - Отворената връзка се затваря и с бутон до името ѝ или от менюто с десен бутон. Докато програмата се свързва, това се вижда и може да се откаже.
 - При прекъсване на връзка с незаписани промени програмата пита за всеки такъв таб, вместо само да откаже.
 - Надписът „Само за четене“ горе вдясно вече е бутон, който разрешава и забранява записа в отворената връзка, без да я затваря.
+- SQL табът отваря и записва `.sql` файлове от бутона **Файл** или с Ctrl+O и Ctrl+S.
 
 **English**
 
@@ -27,6 +28,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - An open connection can also be closed with a button next to its name or from the right-click menu. While the program is connecting, you can see it and cancel.
 - When you close a connection with unsaved changes, the program asks about each such tab instead of just refusing.
 - The “Read-only” label at the top right is now a button that turns writing on and off for the open connection, without closing it.
+- The SQL tab opens and saves `.sql` files, from the **File** button or with Ctrl+O and Ctrl+S.
 
 ## 1.1.0 (2026-12-28)
 
