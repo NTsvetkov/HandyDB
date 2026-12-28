@@ -315,7 +315,8 @@ internal sealed class AccessBrowser : SqliteBrowser
         }
     }
 
-    protected override async Task StoreAsync(SqliteConnection connection, SqlTable table, SqlColumn[] columns, DemoRow[] rows, List<object[]> keys, bool deleting, CancellationToken token)
+    protected override async Task StoreAsync(SqliteConnection connection, SqlTable table, SqlColumn[] columns, RowBatch batch, IReadOnlyList<DemoRow> done, Dictionary<DemoRow, object[]> keys,
+        CancellationToken token)
     {
         // Държи се до самата подмяна, за да не може друга програма да запише нещо, което копието би изтрило.
         using var held = Hold();
@@ -332,17 +333,23 @@ internal sealed class AccessBrowser : SqliteBrowser
                 var target = database.GetTable(table.Name);
                 if (target.InsertRefusal is { } refusal)
                     throw new InvalidOperationException(Refusal(refusal) + Tr(" Нищо не е записано."));
-                for (var i = 0; i < rows.Length; i++)
-                    if (deleting)
-                        target.Delete(Find(target, keys[i]));
+                foreach (var row in done)
+                {
+                    batch.Failed = row;
+                    if (batch.Deletes(row))
+                        target.Delete(Find(target, keys[row]));
                     else
-                        keys[i] = await SaveAsync(connection, table, target, columns, rows[i], keys[i], token);
+                        keys[row] = await SaveAsync(connection, table, target, columns, row, keys[row], token);
+                }
+                batch.Failed = null;
             }
             using (var database = Open(copy, write: false))
             {
                 // Прочита се наново от диска, преди да замести истинския файл.
                 var target = database.GetTable(table.Name);
-                if (keys.Any(key => (target.FindRowByPrimaryKey(Key(target, key)) is null) != deleting) || target.Rows.LongCount() != target.RowCount)
+                // Нов ред може да е получил ключа на изтрит.
+                var present = batch.Saved.Select(row => Name(keys[row])).ToHashSet();
+                if (done.Any(row => (target.FindRowByPrimaryKey(Key(target, keys[row])) is null) == present.Contains(Name(keys[row]))) || target.Rows.LongCount() != target.RowCount)
                     throw new InvalidOperationException(Tr("Проверката на записания файл не мина. Нищо не е записано."));
             }
             token.ThrowIfCancellationRequested();
@@ -367,6 +374,8 @@ internal sealed class AccessBrowser : SqliteBrowser
         {
             File.Delete(copy);
         }
+
+        static string Name(object[] key) => string.Join('\0', key.Select(part => Convert.ToString(part, CultureInfo.InvariantCulture)));
 
         void CopyTo(string file)
         {

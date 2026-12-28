@@ -429,6 +429,11 @@ internal sealed partial class FirebirdBrowser : SqlBrowser
                     throw;
                 }
             }
+            catch (Exception) when (first is UnknownOutcomeException)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(first);
+                throw;
+            }
             catch (Exception error) when (linked.IsCancellationRequested)
             {
                 throw new OperationCanceledException(Tr("Прекъснато."), error, linked.Token);

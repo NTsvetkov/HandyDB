@@ -289,72 +289,94 @@ internal partial class SqliteBrowser : SqlBrowser
     public override SqlStatement SaveStatement(SqlTable table, SqlColumn[] columns, DemoRow row) => SqliteRowWriter.Save(table, columns, row);
     public override SqlStatement DeleteStatement(SqlTable table, SqlColumn[] columns, DemoRow row) => SqliteRowWriter.Delete(table, columns, row);
 
-    public override async Task SaveRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false)
+    public override async Task WriteRowsAsync(SqlTable table, SqlColumn[] columns, RowBatch batch)
     {
-        var saved = await WriteAsync(table, columns, rows, SqliteRowWriter.Save, reload: true);
-        foreach (var (row, values) in rows.Zip(saved))
-        {
-            row.Values = values;
-            row.IsNew = false;
-            row.Changes.Clear();
-        }
-    }
-
-    public override Task DeleteRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false) =>
-        WriteAsync(table, columns, rows, SqliteRowWriter.Delete, reload: false);
-
-    /// <summary>Изпълнява всички редове в една транзакция. Всеки трябва да засегне точно един ред, иначе нищо не остава записано.</summary>
-    /// <param name="reload">Връща редовете, както са записани, заедно с номерата и промените от тригери.</param>
-    private async Task<List<string?[]>> WriteAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows,
-        Func<SqlTable, SqlColumn[], DemoRow, SqlStatement> build, bool reload)
-    {
-        var statements = rows.Select(row => build(table, columns, row)).ToArray();
+        batch.Prepare(row => SqliteRowWriter.Save(table, columns, row), row => SqliteRowWriter.Delete(table, columns, row));
         if ((await WriteAccessAsync(table, columns)).Reason is { } reason)
             throw new InvalidOperationException(reason);
         var key = columns.Where(column => column.Primary).Select(column => Quote(column.Name)).ToArray();
-        return await UseAsync(async (connection, token) =>
+        var saved = await UseAsync(async (connection, token) =>
         {
             await using var transaction = connection.BeginTransaction();
-            List<object[]> keys = [];
-            foreach (var statement in statements)
+            Dictionary<DemoRow, object[]> keys = [];
+            var done = await batch.RunAsync(new RowCommands
             {
-                await using var command = connection.CreateCommand();
-                command.CommandText = $"{statement.Text} RETURNING {string.Join(", ", key)}";
-                foreach (var (name, value) in statement.Parameters)
-                    command.Parameters.AddWithValue(name, value ?? DBNull.Value);
-                await using var reader = await command.ExecuteReaderAsync(token);
-                if (!await reader.ReadAsync(token))
-                    throw new InvalidOperationException(Tr("Редът е променен или изтрит от друга програма, или тригер в базата е спрял операцията. Нищо не е записано."));
-                keys.Add(Enumerable.Range(0, key.Length).Select(reader.GetValue).ToArray());
-                if (await reader.ReadAsync(token))
-                    throw new InvalidOperationException(Tr("Ключът сочи към повече от един ред. Нищо не е записано."));
-            }
-            await StoreAsync(connection, table, columns, rows, keys, deleting: !reload, token);
-            List<string?[]> saved = [];
-            foreach (var values in reload ? keys : [])
+                Save = async (row, statement) => keys[row] = await KeysAsync(statement) is var found && found is [var one] ? one : throw Refused(found.Count),
+                Delete = async (row, statement) =>
+                {
+                    var found = await KeysAsync(statement);
+                    if (found is [var one])
+                        keys[row] = one;
+                    return found.Count;
+                },
+                Finds = async statement =>
+                {
+                    await using var command = Command(statement, "");
+                    return await command.ExecuteScalarAsync(token) is not null;
+                },
+                Run = async sql =>
+                {
+                    await using var command = connection.CreateCommand();
+                    command.CommandText = sql;
+                    await command.ExecuteNonQueryAsync(token);
+                },
+                DependsOnOthers = error => error is SqliteException { SqliteExtendedErrorCode: raw.SQLITE_CONSTRAINT_FOREIGNKEY or raw.SQLITE_CONSTRAINT_UNIQUE or
+                    raw.SQLITE_CONSTRAINT_PRIMARYKEY or raw.SQLITE_CONSTRAINT_ROWID },
+                Refused = Refused
+            });
+            await StoreAsync(connection, table, columns, batch, done, keys, token);
+            Dictionary<DemoRow, string?[]> saved = [];
+            foreach (var row in batch.Saved)
             {
+                batch.Failed = row;
                 // RETURNING не вижда промените от тригерите, затова редът се чете отделно.
                 await using var command = connection.CreateCommand();
                 command.CommandText = $"SELECT {string.Join(", ", columns.Select(column => Shown(column, fullValues: true)))} FROM {Target(table)} AS t " +
                     $"WHERE {string.Join(" AND ", key.Select((name, i) => $"t.{name} IS @key{i}"))}";
-                for (var i = 0; i < values.Length; i++)
-                    command.Parameters.AddWithValue($"@key{i}", values[i]);
-                saved.Add((await ReadPageAsync(command, columns.Length, 1, token)).Rows is [var row] ? row
-                    : throw new InvalidOperationException(Tr("Тригер в базата е преместил записания ред. Нищо не е записано.")));
+                for (var i = 0; i < key.Length; i++)
+                    command.Parameters.AddWithValue($"@key{i}", keys[row][i]);
+                saved[row] = (await ReadPageAsync(command, columns.Length, 1, token)).Rows is [var values] ? values
+                    : throw new InvalidOperationException(Tr("Тригер в базата е преместил записания ред. Нищо не е записано."));
             }
-            await transaction.CommitAsync(token);
-            Stored(deleting: !reload);
+            // Файлът е на този компютър и при грешка промените сигурно не са приети.
+            await batch.CommitAsync(() => transaction.CommitAsync(token), _ => true);
+            Stored(deleting: batch.Deleted.Count > 0);
             return saved;
+
+            SqliteCommand Command(SqlStatement statement, string returning)
+            {
+                var command = connection.CreateCommand();
+                command.CommandText = statement.Text + returning;
+                foreach (var (name, value) in statement.Parameters)
+                    command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+                return command;
+            }
+
+            async Task<List<object[]>> KeysAsync(SqlStatement statement)
+            {
+                await using var command = Command(statement, $" RETURNING {string.Join(", ", key)}");
+                await using var reader = await command.ExecuteReaderAsync(token);
+                List<object[]> found = [];
+                while (await reader.ReadAsync(token))
+                    found.Add(Enumerable.Range(0, key.Length).Select(reader.GetValue).ToArray());
+                return found;
+            }
         }, write: true, unchanged: Tr("Нищо не е записано."));
+        foreach (var row in batch.Saved)
+            row.Accept(saved[row]);
+
+        static InvalidOperationException Refused(int found) => new(found > 1 ? Tr("Ключът сочи към повече от един ред. Нищо не е записано.")
+            : Tr("Редът е променен или изтрит от друга програма, или тригер в базата е спрял операцията. Нищо не е записано."));
     }
 
     /// <summary>Файлът се подготвя преди всяко отваряне.</summary>
     protected virtual Task PrepareAsync(CancellationToken token) => Task.CompletedTask;
 
     /// <summary>Записва промените и там, откъдето идват данните, преди да се потвърдят във файла.</summary>
-    /// <param name="keys">Ключовете на редовете. Сменят се, ако там редът е получил друг номер.</param>
-    protected virtual Task StoreAsync(SqliteConnection connection, SqlTable table, SqlColumn[] columns, DemoRow[] rows, List<object[]> keys, bool deleting,
-        CancellationToken token) => Task.CompletedTask;
+    /// <param name="done">Засегнатите редове, в реда, в който са минали.</param>
+    /// <param name="keys">Ключовете им. Сменят се, ако там редът е получил друг номер.</param>
+    protected virtual Task StoreAsync(SqliteConnection connection, SqlTable table, SqlColumn[] columns, RowBatch batch, IReadOnlyList<DemoRow> done,
+        Dictionary<DemoRow, object[]> keys, CancellationToken token) => Task.CompletedTask;
 
     protected virtual void Stored(bool deleting) { }
 

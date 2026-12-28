@@ -386,15 +386,63 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
     public override SqlStatement SaveStatement(SqlTable table, SqlColumn[] columns, DemoRow row) => SqlServerRowWriter.Save(table, columns, row);
     public override SqlStatement DeleteStatement(SqlTable table, SqlColumn[] columns, DemoRow row) => SqlServerRowWriter.Delete(table, columns, row);
 
-    public override async Task SaveRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false)
+    public override async Task WriteRowsAsync(SqlTable table, SqlColumn[] columns, RowBatch batch)
     {
+        var unchanged = Tr("Нищо не е записано.");
         // Ключовете минават през таблица в паметта, защото при тригер сървърът не връща OUTPUT направо.
         var key = columns.Where(column => column.Primary).ToArray();
         var output = $"\nOUTPUT {string.Join(", ", key.Select(column => column.Type == "hierarchyid" ? $"inserted.{Quote(column.Name)}.ToString()" : $"inserted.{Quote(column.Name)}"))} INTO @handy_keys";
         var names = key.Select((_, i) => $"key{i}").ToArray();
-        var saved = await WriteAsync(table, columns, rows, row => SqlServerRowWriter.Save(table, columns, row, output),
-            $"DECLARE @handy_keys TABLE ({string.Join(", ", names.Select(name => name + " sql_variant"))});\n",
-            $"SELECT {string.Join(", ", names)} FROM @handy_keys", async (connection, transaction, row, keys, token) =>
+        batch.Prepare(row => SqlServerRowWriter.Save(table, columns, row, output), row => SqlServerRowWriter.Delete(table, columns, row));
+        if ((await WriteAccessAsync(table, columns)).Reason is { } reason)
+            throw new InvalidOperationException(reason);
+        var saved = await UseAsync(async (connection, token) =>
+        {
+            Dictionary<DemoRow, string?[]> saved = [];
+            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(token);
+            await batch.RunAsync(new RowCommands
+            {
+                Save = async (row, statement) =>
+                {
+                    var keys = await RowsAsync(statement, $"DECLARE @handy_keys TABLE ({string.Join(", ", names.Select(name => name + " sql_variant"))});\n",
+                        $"SELECT {string.Join(", ", names)} FROM @handy_keys");
+                    saved[row] = await ReadAsync(row, keys is [var found] ? found : throw Refused(keys.Count));
+                },
+                Delete = async (_, statement) => int.Parse((await RowsAsync(statement, "", "SELECT @@ROWCOUNT AS key0"))[0][0]!, CultureInfo.InvariantCulture),
+                Finds = async statement => (await RowsAsync(statement with { Text = "SELECT 1 AS key0" + statement.Text["SELECT 1".Length..] }, "", "")).Count > 0,
+                Run = async sql =>
+                {
+                    await using var command = new SqlCommand(sql, connection, transaction);
+                    await command.ExecuteNonQueryAsync(token);
+                },
+                // 547 е за външен ключ, но и за CHECK.
+                DependsOnOthers = error => error is SqlException { Number: 547 or 2601 or 2627 },
+                Refused = Refused,
+                Mark = "SAVE TRANSACTION ", Back = "ROLLBACK TRANSACTION ", Release = ""
+            });
+            await batch.CommitAsync(() => transaction.CommitAsync(CancellationToken.None), error => error is SqlException { Class: < 20, Number: > 0 });
+            return saved;
+
+            // Връща само редовете с колона key0, защото тригер може да върне и свои преди нашите.
+            async Task<List<string?[]>> RowsAsync(SqlStatement statement, string before, string after)
+            {
+                await using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = $"SET NOCOUNT ON;\n{before}{statement.Text};\n{after}";
+                foreach (var (name, value) in statement.Parameters)
+                    command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+                List<string?[]> keys = [];
+                await using var reader = await command.ExecuteReaderAsync(token);
+                do
+                {
+                    while (await reader.ReadAsync(token))
+                        if (reader.GetName(0) == "key0")
+                            keys.Add(Enumerable.Range(0, reader.FieldCount).Select(index => reader.IsDBNull(index) ? null : Text(reader, index)).ToArray());
+                } while (await reader.NextResultAsync(token));
+                return keys;
+            }
+
+            async Task<string?[]> ReadAsync(DemoRow row, string?[] keys)
             {
                 await using var command = connection.CreateCommand();
                 command.Transaction = transaction;
@@ -411,57 +459,13 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
                         throw new InvalidOperationException(Tr($"Колоната {columns[i].Name} е {columns[i].Type} и кодировката ѝ не побира всички знаци в текста. " +
                             $"За кирилица обикновено трябва nvarchar. Нищо не е записано."));
                 return values;
-            });
-        foreach (var (row, values) in rows.Zip(saved))
-        {
-            row.Values = values!;
-            row.IsNew = false;
-            row.Changes.Clear();
-        }
-    }
-
-    public override Task DeleteRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false) =>
-        WriteAsync(table, columns, rows, row => SqlServerRowWriter.Delete(table, columns, row), "", "SELECT 1 AS key0 WHERE @@ROWCOUNT = 1", (_, _, _, _, _) => Task.FromResult<string?[]?>(null));
-
-    /// <summary>Изпълнява всички редове в една транзакция. Всеки трябва да засегне точно един ред, иначе нищо не остава записано.</summary>
-    /// <param name="after">Връща по един ред с колона key0 за всеки засегнат ред.</param>
-    private async Task<List<string?[]?>> WriteAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, Func<DemoRow, SqlStatement> build, string before, string after,
-        Func<SqlConnection, SqlTransaction, DemoRow, string?[], CancellationToken, Task<string?[]?>> reload)
-    {
-        var unchanged = Tr("Нищо не е записано.");
-        var statements = rows.Select(build).ToArray();
-        if ((await WriteAccessAsync(table, columns)).Reason is { } reason)
-            throw new InvalidOperationException(reason);
-        return await UseAsync(async (connection, token) =>
-        {
-            await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(token);
-            List<string?[]?> saved = [];
-            foreach (var (row, statement) in rows.Zip(statements))
-            {
-                List<string?[]> keys = [];
-                await using (var command = connection.CreateCommand())
-                {
-                    command.Transaction = transaction;
-                    command.CommandText = $"SET NOCOUNT ON;\n{before}{statement.Text};\n{after}";
-                    foreach (var (name, value) in statement.Parameters)
-                        command.Parameters.AddWithValue(name, value ?? DBNull.Value);
-                    await using var reader = await command.ExecuteReaderAsync(token);
-                    do
-                    {
-                        // Тригер може да върне и свои редове преди нашите.
-                        while (await reader.ReadAsync(token))
-                            if (reader.GetName(0) == "key0")
-                                keys.Add(Enumerable.Range(0, reader.FieldCount).Select(index => reader.IsDBNull(index) ? null : Text(reader, index)).ToArray());
-                    } while (await reader.NextResultAsync(token));
-                }
-                if (keys is not [var found])
-                    throw new InvalidOperationException(keys.Count > 1 ? Tr($"Ключът сочи към повече от един ред. {unchanged}")
-                        : Tr($"Редът е променен или изтрит от друга сесия, или тригер в базата е спрял операцията. {unchanged}"));
-                saved.Add(await reload(connection, transaction, row, found, token));
             }
-            await transaction.CommitAsync(token);
-            return saved;
         }, unchanged: unchanged);
+        foreach (var row in batch.Saved)
+            row.Accept(saved[row]);
+
+        InvalidOperationException Refused(int found) => new(found > 1 ? Tr($"Ключът сочи към повече от един ред. {unchanged}")
+            : Tr($"Редът е променен или изтрит от друга сесия, или тригер в базата е спрял операцията. {unchanged}"));
     }
 
     /// <summary>Отваря връзка, изпълнява работата извън нишката на прозореца и обяснява честите грешки.</summary>
@@ -487,6 +491,10 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
                     await setup.ExecuteNonQueryAsync(token);
                 }
                 return await work(connection, token);
+            }
+            catch (UnknownOutcomeException)
+            {
+                throw;
             }
             catch (Exception error) when (token.IsCancellationRequested && error is SqlException or InvalidOperationException)
             {

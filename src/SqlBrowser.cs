@@ -137,8 +137,12 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
     public abstract SqlStatement SaveStatement(SqlTable table, SqlColumn[] columns, DemoRow row);
     public abstract SqlStatement DeleteStatement(SqlTable table, SqlColumn[] columns, DemoRow row);
 
-    public abstract Task SaveRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false);
-    public abstract Task DeleteRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false);
+    /// <summary>Записва и изтрива всичко в една транзакция. Всеки ред трябва да засегне точно един в базата, иначе нищо не остава записано.</summary>
+    public abstract Task WriteRowsAsync(SqlTable table, SqlColumn[] columns, RowBatch batch);
+    public virtual Task SaveRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false) =>
+        WriteRowsAsync(table, columns, new([], rows));
+    public virtual Task DeleteRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false) =>
+        WriteRowsAsync(table, columns, new(rows, []));
 
     /// <summary>Възможностите на прозореца за структурата.</summary>
     public abstract StructureRules Structure { get; }

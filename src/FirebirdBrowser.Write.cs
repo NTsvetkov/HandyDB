@@ -36,74 +36,86 @@ internal sealed partial class FirebirdBrowser
     public override SqlStatement SaveStatement(SqlTable table, SqlColumn[] columns, DemoRow row) => FirebirdRowWriter.Save(table, columns, row);
     public override SqlStatement DeleteStatement(SqlTable table, SqlColumn[] columns, DemoRow row) => FirebirdRowWriter.Delete(table, columns, row);
 
-    public override async Task SaveRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false)
+    public override async Task WriteRowsAsync(SqlTable table, SqlColumn[] columns, RowBatch batch)
     {
-        var saved = await WriteAsync(table, columns, rows, FirebirdRowWriter.Save, reload: true);
-        foreach (var (row, values) in rows.Zip(saved))
-        {
-            row.Values = values;
-            row.IsNew = false;
-            row.Changes.Clear();
-        }
-    }
-
-    public override Task DeleteRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false) =>
-        WriteAsync(table, columns, rows, FirebirdRowWriter.Delete, reload: false);
-
-    /// <summary>Изпълнява всички редове в една транзакция. Всеки трябва да засегне точно един ред, иначе нищо не остава записано.</summary>
-    /// <param name="reload">Връща редовете, както са записани, заедно с номерата и промените от тригери.</param>
-    private async Task<List<string?[]>> WriteAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows,
-        Func<SqlTable, SqlColumn[], DemoRow, SqlStatement> build, bool reload)
-    {
-        var statements = rows.Select(row => build(table, columns, row)).ToArray();
+        batch.Prepare(row => FirebirdRowWriter.Save(table, columns, row), row => FirebirdRowWriter.Delete(table, columns, row));
         if ((await WriteAccessAsync(table, columns)).Reason is { } reason)
             throw new InvalidOperationException(reason);
-        CheckCharset((await FactsAsync()).Charset, columns, rows);
+        CheckCharset((await FactsAsync()).Charset, columns, batch.Saved);
         var key = columns.Index().Where(item => item.Item.Primary).ToArray();
-        return await UseAsync(async (connection, transaction, token) =>
+        var saved = await UseAsync(async (connection, transaction, token) =>
         {
-            List<string?[]> keys = [];
-            foreach (var (row, statement) in rows.Zip(statements))
+            Dictionary<DemoRow, string?[]> keys = [];
+            await batch.RunAsync(new RowCommands
             {
-                await using var command = Command(connection, transaction, statement.Text);
-                foreach (var (name, value) in statement.Parameters)
-                    command.Parameters.AddWithValue(name, value ?? DBNull.Value);
-                if (reload && row.IsNew)
+                Save = async (row, statement) =>
                 {
-                    // Номерът може да идва от тригер. RETURNING го връща такъв, какъвто е записан.
-                    command.CommandText += $"\nRETURNING {string.Join(", ", key.Select(item => Quote(item.Item.Name)))}";
-                    await using var reader = await command.ExecuteReaderAsync(token);
-                    if (!await reader.ReadAsync(token))
-                        throw new InvalidOperationException(Tr($"Тригер в базата е спрял операцията. {Unchanged}"));
-                    keys.Add(Enumerable.Range(0, key.Length).Select(index => reader.IsDBNull(index) ? null : Text(reader, index)).ToArray());
-                    continue;
-                }
-                if (await command.ExecuteNonQueryAsync(token) is var affected && affected != 1)
-                    throw new InvalidOperationException(affected > 1 ? Tr($"Ключът сочи към повече от един ред. {Unchanged}")
-                        : Tr($"Редът е променен или изтрит от друга програма. {Unchanged}"));
-                keys.Add(key.Select(item => row.Values[item.Index]).ToArray());
-            }
-            List<string?[]> saved = [];
-            foreach (var values in reload ? keys : [])
+                    await using var command = Of(statement);
+                    if (row.IsNew)
+                    {
+                        // Номерът може да идва от тригер. RETURNING го връща такъв, какъвто е записан.
+                        command.CommandText += $"\nRETURNING {string.Join(", ", key.Select(item => Quote(item.Item.Name)))}";
+                        await using var reader = await command.ExecuteReaderAsync(token);
+                        if (!await reader.ReadAsync(token))
+                            throw new InvalidOperationException(Tr($"Тригер в базата е спрял операцията. {Unchanged}"));
+                        keys[row] = Enumerable.Range(0, key.Length).Select(index => reader.IsDBNull(index) ? null : Text(reader, index)).ToArray();
+                        return;
+                    }
+                    if (await command.ExecuteNonQueryAsync(token) is var affected && affected != 1)
+                        throw Refused(affected);
+                    keys[row] = key.Select(item => row.Values[item.Index]).ToArray();
+                },
+                Delete = async (_, statement) =>
+                {
+                    await using var command = Of(statement);
+                    return await command.ExecuteNonQueryAsync(token);
+                },
+                Finds = async statement =>
+                {
+                    await using var command = Of(statement);
+                    return await command.ExecuteScalarAsync(token) is not null;
+                },
+                Run = async sql =>
+                {
+                    await using var command = Command(connection, transaction, sql);
+                    await command.ExecuteNonQueryAsync(token);
+                },
+                // Външен ключ и повтаряща се стойност.
+                DependsOnOthers = error => error is FbException { ErrorCode: 335544466 or 335544665 or 335544349 },
+                Refused = Refused
+            });
+            Dictionary<DemoRow, string?[]> saved = [];
+            foreach (var row in batch.Saved)
             {
+                batch.Failed = row;
                 Dictionary<string, object?> parameters = [];
-                var where = string.Join(" AND ", key.Select((item, i) => FirebirdRowWriter.Is(item.Item, Field(item.Item), values[i], $"@old{i}", parameters)));
-                await using var command = Command(connection, transaction,
-                    $"SELECT {string.Join(", ", columns.Select(column => Shown(column, fullValues: true, inline: false)))} FROM {Quote(table.Name)} t WHERE {where}");
-                foreach (var (name, value) in parameters)
-                    command.Parameters.AddWithValue(name, value);
-                if ((await ReadPageAsync(command, columns.Length, 1, token)).Rows is not [var values2])
+                var where = string.Join(" AND ", key.Select((item, i) => FirebirdRowWriter.Is(item.Item, Field(item.Item), keys[row][i], $"@old{i}", parameters)));
+                await using var command = Of(new($"SELECT {string.Join(", ", columns.Select(column => Shown(column, fullValues: true, inline: false)))} FROM {Quote(table.Name)} t WHERE {where}", parameters));
+                if ((await ReadPageAsync(command, columns.Length, 1, token)).Rows is not [var values])
                     throw new InvalidOperationException(Tr($"Тригер в базата е преместил или изтрил записания ред. {Unchanged}"));
-                saved.Add(values2);
+                saved[row] = values;
             }
             // Прекъсване точно тук би оставило неясно дали е записано.
-            await transaction.CommitAsync(CancellationToken.None);
+            await batch.CommitAsync(() => transaction.CommitAsync(CancellationToken.None), _ => false);
             return saved;
-        }, seconds: 60, unchanged: Unchanged);
+
+            FbCommand Of(SqlStatement statement)
+            {
+                var command = Command(connection, transaction, statement.Text);
+                foreach (var (name, value) in statement.Parameters)
+                    command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+                return command;
+            }
+        }, seconds: 60 + batch.Saved.Count + batch.Deleted.Count, unchanged: Unchanged);
+        foreach (var row in batch.Saved)
+            row.Accept(saved[row]);
+
+        static InvalidOperationException Refused(int found) => new(found > 1 ? Tr($"Ключът сочи към повече от един ред. {Unchanged}")
+            : Tr($"Редът е променен или изтрит от друга програма. {Unchanged}"));
     }
 
     // Драйверът мълчаливо подменя с „?“ знаците, които ги няма в Windows-1251.
-    private static void CheckCharset(string charset, SqlColumn[] columns, DemoRow[] rows)
+    private static void CheckCharset(string charset, SqlColumn[] columns, IEnumerable<DemoRow> rows)
     {
         if (charset != Cyrillic)
             return;

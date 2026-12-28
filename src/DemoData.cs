@@ -19,7 +19,9 @@ internal sealed class DemoRow(string?[] values, bool isNew = false)
     public string?[] Values { get; set; } = values;
     public bool IsNew { get; set; } = isNew;
     public Dictionary<int, string?> Changes { get; } = [];
-    public bool IsDirty => IsNew || Changes.Count > 0;
+    /// <summary>Чака общия запис, за да се изтрие.</summary>
+    public bool Deleted { get; set; }
+    public bool IsDirty => IsNew || Deleted || Changes.Count > 0;
     public string? Value(int column) => Changes.GetValueOrDefault(column, Values[column]);
 
     public void Set(int column, string? value)
@@ -28,6 +30,14 @@ internal sealed class DemoRow(string?[] values, bool isNew = false)
             Changes.Remove(column);
         else
             Changes[column] = value;
+    }
+
+    /// <summary>Редът вече е в базата с тези стойности.</summary>
+    public void Accept(string?[] stored)
+    {
+        Values = stored;
+        IsNew = false;
+        Changes.Clear();
     }
 }
 

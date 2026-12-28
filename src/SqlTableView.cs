@@ -45,6 +45,8 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
     // Само за таблици без отмяна (MyISAM, Aria), след изрично потвърждение в този таб.
     private bool unlocked;
     private WriteAccess? access;
+    // Изборът остава, когато редакторът се създава наново.
+    private bool collecting = AppSettings.Current.CollectChanges;
     private Control[] editorButtons = [];
     private readonly Button unlock = Ui.Button(Tr("Разреши запис"), Ui.Icons.Edit, tip: Tr("Отключва редактирането на тази таблица"));
     private SqlColumn[] columns = [];
@@ -257,6 +259,9 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
         // Редакторът се създава наново, вече с бутоните за запис и с пълните стойности.
         tools.Children.RemoveAll(editorButtons);
         content.Children.Clear();
+        // Редакторът само за четене не знае какво е избрано, затова не променя запомненото.
+        if (editor is { CanCollect: true })
+            collecting = editor.Collecting;
         editor = null;
         await LoadAsync(offset, size, sort, descending);
     }
@@ -277,6 +282,23 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
         {
             ChangeTotal(added - rows.Count(row => row.IsNew));
         }
+        return true;
+    }
+
+    /// <summary>Записва събраните промени в една транзакция.</summary>
+    private async Task<bool> CommitAsync(RowBatch batch)
+    {
+        // Грешна стойност се хваща още тук, преди въпроса.
+        var statements = batch.Prepare(row => table.Browser.SaveStatement(table, columns, row), row => table.Browser.DeleteStatement(table, columns, row));
+        if ((AppSettings.Current.PreviewSql || batch.Deleted.Count > 0) && !await ConfirmAsync(Tr("Преглед преди запис"),
+                Tr($"Да запиша ли всички промени в {table.Schema}.{table.Name}? Минават заедно, в една транзакция.") +
+                (batch.Deleted.Count > 0 ? Tr($" Редове за изтриване: {batch.Deleted.Count}. Това не може да се върне.") : ""),
+                Tr("Запиши всички"), statements))
+            return false;
+        status.Text = Tr("Записване…");
+        var added = batch.Saved.Count(row => row.IsNew);
+        await table.Browser.WriteRowsAsync(table, columns, batch);
+        ChangeTotal(added - batch.Deleted.Count);
         return true;
     }
 
@@ -386,8 +408,12 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
     private async Task<bool> LoadPageAsync(long requestedOffset, int requestedSize, int? requestedSort,
         bool requestedDescending, SqlFilterGroup? requestedFilter, bool keepPlace = false)
     {
-        if (busy || !CanClose())
+        if (busy || !(editor is { Collecting: true } ? await editor.CloseAsync() : CanClose()))
+        {
+            if (!busy)
+                sizes.SelectedItem = size;
             return false;
+        }
 
         busy = true;
         // Таблицата е изключена, докато зарежда, и губи фокуса.
@@ -452,7 +478,9 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
                         await LoadAsync(0, size, sorted && descending ? null : column, sorted && !descending);
                     },
                     columns.Select(column => column.Primary).ToArray(), readOnly: !editable, hostStatus: status,
-                    deleteLive: editable ? DeleteAsync : null, pageLive: MovePageAsync)
+                    deleteLive: editable ? DeleteAsync : null, pageLive: MovePageAsync,
+                    commitLive: editable && !unlocked ? CommitAsync : null, collecting: collecting,
+                    cannotCollect: unlocked ? Tr($"Таблицата е {access!.Label}. Сървърът не може да отмени част от промените при грешка, затова общ запис няма.") : null)
                 {
                     Inserts = rows => CopyAs.Inserts(table, columns, rows, shortened: !editable)
                 };

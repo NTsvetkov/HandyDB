@@ -1,0 +1,176 @@
+using JackcessDotNet;
+
+namespace HandyDb.Tests;
+
+/// <summary>Много редове с един запис: изтрити, променени и нови в една транзакция.</summary>
+// Един след друг: сменят структурата в една и съща база на SQL Server и иначе се заключват взаимно.
+[Collection("SQL Server")]
+public sealed class CommitTests
+{
+    [Theory]
+    [Trait("Category", "Database")]
+    [InlineData("mariadb")]
+    [InlineData("mysql")]
+    [InlineData("postgres")]
+    [InlineData("sqlserver")]
+    [InlineData("sqlite")]
+    [InlineData("firebird")]
+    [InlineData("firebird25")]
+    public async Task All_rows_go_together(string kind)
+    {
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var (browser, schema) = await RoutineTests.OpenAsync(kind);
+        async Task Run(string sql)
+        {
+            var problems = new List<string>();
+            var run = await browser.ExecuteAsync(schema, SqlScript.Plan(sql, browser.Dialect), new Problems(problems), default);
+            Assert.False(run.Failed, run.Summary + string.Join(' ', problems));
+        }
+        async Task Clean()
+        {
+            foreach (var name in new[] { "commit_rows", "commit_tree" })
+                try
+                {
+                    await browser.ExecuteAsync(schema, SqlScript.Plan("DROP TABLE " + name, browser.Dialect), new Problems([]), default);
+                }
+                catch (Exception error) when (error is System.Data.Common.DbException or InvalidOperationException)
+                {
+                }
+        }
+        async Task<(SqlTable, SqlColumn[], DemoRow[])> Load(string name)
+        {
+            var table = new SqlTable(browser, schema, kind.StartsWith("firebird", StringComparison.Ordinal) ? name.ToUpperInvariant() : name);
+            var columns = await browser.ColumnsAsync(table);
+            return (table, columns, [.. (await browser.PageAsync(table, columns, null, false, 100, 0, null, fullValues: true)).Rows.Select(values => new DemoRow(values))]);
+        }
+        static DemoRow New(params string?[] values)
+        {
+            var row = new DemoRow(new string?[values.Length], isNew: true);
+            for (var i = 0; i < values.Length; i++)
+                row.Set(i, values[i]);
+            return row;
+        }
+        async Task<string[]> Stored(string name) => [.. (await Load(name)).Item3.Select(row => string.Join(' ', row.Values.Select(value => value ?? "-")))];
+
+        await Clean();
+        try
+        {
+            await Run("CREATE TABLE commit_rows (id INT NOT NULL PRIMARY KEY, parent INT, code VARCHAR(10) UNIQUE, low INT, high INT, " +
+                "FOREIGN KEY (parent) REFERENCES commit_rows (id), CHECK (low <= high))");
+            foreach (var row in new[] { "1, NULL, 'a', 1, 2", "2, 1, 'b', 1, 2", "3, NULL, 'c', 1, 2", "6, NULL, 'f', 1, 2" })
+                await Run($"INSERT INTO commit_rows VALUES ({row})");
+
+            // Грешка в последния ред връща и изтритото, и промененото преди него.
+            var (table, columns, rows) = await Load("commit_rows");
+            rows[3].Set(2, "друго");
+            var bad = New("7", null, "g", "5", "4");
+            var batch = new RowBatch([rows[1]], [bad, rows[3]]);
+            await Assert.ThrowsAnyAsync<Exception>(() => browser.WriteRowsAsync(table, columns, batch));
+            Assert.Same(bad, batch.Failed);
+            Assert.True(bad.IsNew && rows[3].IsDirty);
+            string[] before = ["1 - a 1 2", "2 1 b 1 2", "3 - c 1 2", "6 - f 1 2"];
+            Assert.Equal(before, await Stored("commit_rows"));
+
+            // Родителят е преди детето си и при изтриване, и при добавяне. Ред 3 взима стойността на изтрит, а ред 6 тази на ред 3.
+            rows[3].Set(2, "c");
+            rows[2].Set(2, "a");
+            rows[2].Set(1, "4");
+            // Двете колони са свързани с CHECK и всяка поотделно би била отказана.
+            rows[2].Set(3, "10");
+            rows[2].Set(4, "20");
+            var (child, parent) = (New("5", "4", "e", "1", "2"), New("4", null, "d", "1", "2"));
+            batch = new RowBatch([rows[0], rows[1]], [rows[3], rows[2], child, parent]);
+            await browser.WriteRowsAsync(table, columns, batch);
+            Assert.Equal(["3 4 a 10 20", "4 - d 1 2", "5 4 e 1 2", "6 - c 1 2"], await Stored("commit_rows"));
+            Assert.All(batch.Saved, row => Assert.False(row.IsDirty));
+
+            // Ред, променен междувременно, спира всичко. Разменени уникални стойности също.
+            (table, columns, rows) = await Load("commit_rows");
+            await Run("UPDATE commit_rows SET high = 99 WHERE id = 6");
+            rows[3].Set(3, "0");
+            batch = new RowBatch([rows[2]], [rows[3], New("8", null, "h", "1", "2")]);
+            await Assert.ThrowsAnyAsync<InvalidOperationException>(() => browser.WriteRowsAsync(table, columns, batch));
+            Assert.Same(rows[3], batch.Failed);
+            (table, columns, rows) = await Load("commit_rows");
+            rows[1].Set(2, "e");
+            rows[2].Set(2, "d");
+            batch = new RowBatch([rows[3]], [rows[1], rows[2]]);
+            await Assert.ThrowsAnyAsync<Exception>(() => browser.WriteRowsAsync(table, columns, batch));
+            Assert.Equal(["3 4 a 10 20", "4 - d 1 2", "5 4 e 1 2", "6 - c 1 99"], await Stored("commit_rows"));
+
+            // SQL Server не допуска такава връзка на таблицата със самата нея.
+            if (kind == "sqlserver")
+                return;
+            // Базата сама изтрива децата заедно с родителя, а те също са отбелязани.
+            await Run("CREATE TABLE commit_tree (id INT NOT NULL PRIMARY KEY, parent INT, FOREIGN KEY (parent) REFERENCES commit_tree (id) ON DELETE CASCADE)");
+            foreach (var row in new[] { "1, NULL", "2, 1", "3, 2", "4, NULL" })
+                await Run($"INSERT INTO commit_tree VALUES ({row})");
+            (table, columns, rows) = await Load("commit_tree");
+            await browser.WriteRowsAsync(table, columns, new(rows[..3], [New("9", "4")]));
+            Assert.Equal(["4 -", "9 4"], await Stored("commit_tree"));
+            // Отдавна изтрит ред не минава за изтрит заедно с друг.
+            (_, _, rows) = await Load("commit_tree");
+            await Run("DELETE FROM commit_tree WHERE id = 9");
+            await Assert.ThrowsAnyAsync<InvalidOperationException>(() => browser.WriteRowsAsync(table, columns, new(rows, [])));
+            Assert.Equal(["4 -"], await Stored("commit_tree"));
+        }
+        finally
+        {
+            await Clean();
+            browser.Disconnect();
+            if (browser is SqliteBrowser { FilePath: var file })
+                File.Delete(file);
+        }
+    }
+
+    private sealed class Problems(List<string> found) : IProgress<SqlStepResult>
+    {
+        public void Report(SqlStepResult value) => found.Add(value.ToString());
+    }
+
+    [Fact]
+    public async Task All_rows_go_together_in_access()
+    {
+        var folder = Directory.CreateTempSubdirectory("handy-commit-").FullName;
+        AccessBrowser? browser = null;
+        try
+        {
+            var file = Path.Combine(folder, "проба.mdb");
+            using (var database = Database.Create(file))
+            {
+                var made = database.CreateTable("Хора", [new ColumnDefinition("id", DataType.Int32), new ColumnDefinition("име", DataType.Text) { MaxLength = 5 }], "id");
+                foreach (var id in new[] { 1, 2, 3 })
+                    made.Insert(new Row { ["id"] = id, ["име"] = "и" + id });
+            }
+            browser = new AccessBrowser("Тест", file, allowRows: true);
+            var table = new SqlTable(browser, "main", "Хора");
+            var columns = await browser.ColumnsAsync(table);
+            async Task<DemoRow[]> Load() => [.. (await browser.PageAsync(table, columns, null, false, 10, 0, null, fullValues: true)).Rows.Select(values => new DemoRow(values))];
+            var rows = await Load();
+            rows[1].Set(1, "нов");
+            var added = new DemoRow(new string?[2], isNew: true);
+            added.Set(0, "1");
+            added.Set(1, "твърде дълго");
+            var batch = new RowBatch([rows[0]], [added, rows[1]]);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => browser.WriteRowsAsync(table, columns, batch));
+            Assert.Same(added, batch.Failed);
+            Assert.Equal(["и1", "и2", "и3"], Names());
+            // Новият ред взима ключа на изтрития.
+            added.Set(1, "пак");
+            await browser.WriteRowsAsync(table, columns, new([rows[0]], [added, rows[1]]));
+            Assert.Equal(["и3", "нов", "пак"], Names());
+            Assert.Equal(["пак", "нов", "и3"], (await Load()).Select(row => row.Values[1]));
+
+            string[] Names()
+            {
+                using var database = Database.Open(file, new DatabaseOpenOptions { ReadOnly = true });
+                return [.. database.GetTable("Хора").Rows.Select(row => (string)row["име"]!).Order()];
+            }
+        }
+        finally
+        {
+            browser?.Disconnect();
+            Directory.Delete(folder, true);
+        }
+    }
+}

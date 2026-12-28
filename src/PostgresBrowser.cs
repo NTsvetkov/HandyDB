@@ -357,38 +357,37 @@ internal sealed partial class PostgresBrowser : SqlBrowser
     public override SqlStatement SaveStatement(SqlTable table, SqlColumn[] columns, DemoRow row) => PostgresRowWriter.Save(table, columns, row);
     public override SqlStatement DeleteStatement(SqlTable table, SqlColumn[] columns, DemoRow row) => PostgresRowWriter.Delete(table, columns, row);
 
-    public override Task SaveRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false)
-    {
-        // Сървърът връща реда, както е записан: с новия ключ, стойностите по подразбиране и промените от тригери.
-        var fields = " RETURNING " + string.Join(", ", columns.Select(column => Shown(column, Quote(column.Name), fullValues: true)));
-        return WriteAsync(table, columns, rows, PostgresRowWriter.Save, fields, saved =>
-        {
-            foreach (var (row, values) in rows.Zip(saved))
-            {
-                row.Values = values;
-                row.IsNew = false;
-                row.Changes.Clear();
-            }
-        });
-    }
-
-    public override Task DeleteRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false) =>
-        WriteAsync(table, columns, rows, PostgresRowWriter.Delete, " RETURNING 1", _ => { });
-
-    /// <summary>Изпълнява всички редове в една транзакция. Всеки трябва да засегне точно един ред, иначе нищо не остава записано.</summary>
-    private async Task WriteAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows,
-        Func<SqlTable, SqlColumn[], DemoRow, SqlStatement> build, string returning, Action<List<string?[]>> accept)
+    public override async Task WriteRowsAsync(SqlTable table, SqlColumn[] columns, RowBatch batch)
     {
         var token = lifetime.Token;
-        var statements = rows.Select(row => build(table, columns, row)).ToArray();
+        batch.Prepare(row => PostgresRowWriter.Save(table, columns, row), row => PostgresRowWriter.Delete(table, columns, row));
         if ((await WriteAccessAsync(table, columns)).Reason is { } reason)
             throw new InvalidOperationException(reason);
-        List<string?[]> results = [];
+        // Сървърът връща реда, както е записан: с новия ключ, стойностите по подразбиране и промените от тригери.
+        var fields = " RETURNING " + string.Join(", ", columns.Select(column => Shown(column, Quote(column.Name), fullValues: true)));
+        Dictionary<DemoRow, string?[]> saved = [];
         try
         {
             await using var connection = await OpenAsync(null, token, write: true);
             await using var transaction = await connection.BeginTransactionAsync(token);
-            foreach (var statement in statements)
+            await batch.RunAsync(new RowCommands
+            {
+                Save = async (row, statement) => saved[row] = await RowsAsync(statement, fields) is var rows && rows is [var values] ? values : throw Refused(rows.Count),
+                Delete = async (_, statement) => (await RowsAsync(statement, " RETURNING 1")).Count,
+                Finds = async statement => (await RowsAsync(statement, "")).Count > 0,
+                Run = async sql =>
+                {
+                    await using var command = new NpgsqlCommand(sql, connection, transaction);
+                    await command.ExecuteNonQueryAsync(token);
+                },
+                DependsOnOthers = error => error is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.ForeignKeyViolation or
+                    PostgresErrorCodes.RestrictViolation or PostgresErrorCodes.ExclusionViolation },
+                Refused = Refused
+            });
+            await batch.CommitAsync(() => transaction.CommitAsync(CancellationToken.None), error => error is PostgresException { SqlState: var state } &&
+                !state.StartsWith("08", StringComparison.Ordinal) && !state.StartsWith("57", StringComparison.Ordinal));
+
+            async Task<List<string?[]>> RowsAsync(SqlStatement statement, string returning)
             {
                 await using var command = connection.CreateCommand();
                 command.CommandText = statement.Text + returning;
@@ -396,19 +395,21 @@ internal sealed partial class PostgresBrowser : SqlBrowser
                 foreach (var (name, value) in statement.Parameters)
                     command.Parameters.Add(new NpgsqlParameter(name, NpgsqlDbType.Unknown) { Value = value ?? DBNull.Value });
                 await using var reader = await command.ExecuteReaderAsync(token);
-                if (!await reader.ReadAsync(token))
-                    throw new InvalidOperationException(Tr("Редът е променен или изтрит от друга сесия, или тригер в базата е спрял операцията. Нищо не е записано."));
-                results.Add(Enumerable.Range(0, reader.FieldCount).Select(index => reader.IsDBNull(index) ? null : Text(reader, index)).ToArray());
-                if (await reader.ReadAsync(token))
-                    throw new InvalidOperationException(Tr("Ключът сочи към повече от един ред. Нищо не е записано."));
+                List<string?[]> rows = [];
+                while (await reader.ReadAsync(token))
+                    rows.Add(Enumerable.Range(0, reader.FieldCount).Select(index => reader.IsDBNull(index) ? null : Text(reader, index)).ToArray());
+                return rows;
             }
-            await transaction.CommitAsync(token);
         }
         catch (PostgresException error)
         {
             throw new InvalidOperationException(Explain(error, Tr("Нищо не е записано.")), error);
         }
-        accept(results);
+        foreach (var row in batch.Saved)
+            row.Accept(saved[row]);
+
+        static InvalidOperationException Refused(int found) => new(found > 1 ? Tr("Ключът сочи към повече от един ред. Нищо не е записано.")
+            : Tr("Редът е променен или изтрит от друга сесия, или тригер в базата е спрял операцията. Нищо не е записано."));
     }
 
     private static string Explain(PostgresException error, string unchanged)

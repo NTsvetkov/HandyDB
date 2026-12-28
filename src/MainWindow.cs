@@ -671,6 +671,9 @@ internal sealed partial class MainWindow : Window
         mono.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { MonoData = mono.IsChecked == true });
         var previewSql = new CheckBox { Content = Tr("Показвай SQL заявката преди запис"), IsChecked = AppSettings.Current.PreviewSql };
         previewSql.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { PreviewSql = previewSql.IsChecked == true });
+        var collect = new CheckBox { Content = Tr("Събирай промените в таблиците до общ запис"), IsChecked = AppSettings.Current.CollectChanges };
+        ToolTip.SetTip(collect, Tr("Важи за новите табове. Във всеки таб се сменя и с бутона „Събирай промените“."));
+        collect.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { CollectChanges = collect.IsChecked == true });
         var history = new CheckBox { Content = Tr("Пази история на SQL заявките"), IsChecked = AppSettings.Current.KeepHistory };
         ToolTip.SetTip(history, Tr("Старият код на променена или изтрита процедура се пази и без отметката, за да може да се върне."));
         history.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { KeepHistory = history.IsChecked == true });
@@ -788,7 +791,7 @@ internal sealed partial class MainWindow : Window
         settings.Flyout = new Flyout
         {
             Placement = PlacementMode.BottomEdgeAlignedRight,
-            Content = new StackPanel { Spacing = 4, Children = { light, compact, mono, previewSql, history, updates, choices, checkResult, restart } }
+            Content = new StackPanel { Spacing = 4, Children = { light, compact, mono, previewSql, collect, history, updates, choices, checkResult, restart } }
         };
 
         // При отваряне от клавиатурата се вижда кое е избрано. С мишката рамката само би пречила.

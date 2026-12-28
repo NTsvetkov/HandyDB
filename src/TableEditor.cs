@@ -53,11 +53,20 @@ internal sealed class TableEditor : UserControl, ISaves
     private readonly Func<int, Task<bool>>? pageLive;
     private readonly bool[] primary;
     private readonly bool readOnly;
+    private readonly Func<RowBatch, Task<bool>>? commitLive;
+    private readonly TextBlock saveLabel = Ui.Text(Tr("Запиши"));
+    private readonly Button discard = Ui.Button(Tr("Откажи всички"), tip: Tr("Връща всички редове, както са в базата"));
     private bool saving;
     public bool IsSaving => saving;
     private bool wholeColumns;
     private bool picking;
     private long liveOffset;
+
+    /// <summary>Промените чакат, докато се запишат всички заедно. Иначе всеки ред се записва при преместване.</summary>
+    public bool Collecting { get; private set; }
+
+    /// <summary>Може ли изобщо да се събират промени. Само за четене и при таблици без транзакции не може.</summary>
+    public bool CanCollect => commitLive is not null;
 
     /// <summary>Прави INSERT от редовете. Втората стойност са пропуснатите колони. Null, когато редовете нямат своя таблица.</summary>
     public Func<IReadOnlyList<DemoRow>, (string Text, string[] Skipped)>? Inserts { get; init; }
@@ -65,7 +74,7 @@ internal sealed class TableEditor : UserControl, ISaves
     public TableEditor(DemoTable table, Func<DemoRow[], Task<bool>>? saveLive = null,
         Func<int, Task>? sortLive = null, bool[]? primary = null, bool readOnly = false,
         TextBlock? hostStatus = null, Func<DemoRow[], Task<bool>>? deleteLive = null,
-        Func<int, Task<bool>>? pageLive = null)
+        Func<int, Task<bool>>? pageLive = null, Func<RowBatch, Task<bool>>? commitLive = null, bool collecting = false, string? cannotCollect = null)
     {
         this.table = table;
         this.readOnly = readOnly;
@@ -73,6 +82,8 @@ internal sealed class TableEditor : UserControl, ISaves
         this.deleteLive = deleteLive;
         this.sortLive = sortLive;
         this.pageLive = pageLive;
+        this.commitLive = commitLive;
+        Collecting = collecting && commitLive is not null;
         this.primary = primary ?? new bool[table.Columns.Length];
         sortHeaders = new Button[table.Columns.Length];
         status = hostStatus ?? Ui.MutedText("");
@@ -172,7 +183,17 @@ internal sealed class TableEditor : UserControl, ISaves
         if (!readOnly)
         {
             AddButton(Tr("Нов ред"), Ui.Icons.Plus, Insert, tip: "Insert");
-            AddButton(Tr("Запиши"), Ui.Icons.Save, SaveCommand, primaryAction: true, tip: Tr("Записва избраните редове · Ctrl+S"));
+            var save = AddButton(Tr("Запиши"), Ui.Icons.Save, SaveCommand, primaryAction: true);
+            save.Content = Ui.Row(Ui.Icon(Ui.Icons.Save), saveLabel);
+            void Explain() => ToolTip.SetTip(save, Collecting ? Tr("Commit: всички промени в таба минават заедно в една транзакция. При грешка не се записва нищо · Ctrl+S")
+                : Tr("Записва избраните редове · Ctrl+S"));
+            Explain();
+            if (commitLive is not null || cannotCollect is not null)
+            {
+                discard.Click += async (_, _) => await DiscardAllAsync();
+                Buttons.Children.Add(discard);
+                Buttons.Children.Add(CollectButton(cannotCollect, Explain));
+            }
             AddButton(Tr("Дублирай"), null, Duplicate, tip: "Ctrl+D");
             AddButton(Tr("Изтрий ред"), Ui.Icons.Delete, DeleteRows, tip: Tr("Delete при избрани цели редове или Ctrl+Delete"));
             AddButton(Tr("Задай NULL"), null, () => { SetNull(); return Task.CompletedTask; }, tip: Tr("Delete при избрани клетки"));
@@ -182,11 +203,12 @@ internal sealed class TableEditor : UserControl, ISaves
         if (!hosted)
             Buttons.Children.Add(reject);
 
-        void AddButton(string label, string? icon, Func<Task> action, bool primaryAction = false, string? tip = null)
+        Button AddButton(string label, string? icon, Func<Task> action, bool primaryAction = false, string? tip = null)
         {
             var button = Ui.Button(label, icon, primaryAction, tip);
             button.Click += async (_, _) => await action();
             Buttons.Children.Add(button);
+            return button;
         }
 
         // Отстоянието вдясно позволява заглавията да се превъртат заедно с редовете докрай.
@@ -332,7 +354,7 @@ internal sealed class TableEditor : UserControl, ISaves
         return 0;
     }
 
-    private bool CanEdit(Cell cell) => !readOnly && !table.Columns[cell.Column].Generated &&
+    private bool CanEdit(Cell cell) => !readOnly && !table.Columns[cell.Column].Generated && !pageRows[cell.Row].Deleted &&
         (!primary[cell.Column] || pageRows[cell.Row].IsNew);
 
     private DemoRow[] SelectedRows => [.. pageRows.Skip(Math.Min(anchor.Row, current.Row)).Take(Math.Abs(anchor.Row - current.Row) + 1)];
@@ -428,7 +450,7 @@ internal sealed class TableEditor : UserControl, ISaves
         if (saving)
             return false;
         AcceptCell();
-        if (!pageRows.Any(row => row.IsDirty))
+        if (!pageRows.Any(IsPending))
             return true;
 
         Report(Tr("Запиши или отмени промените, преди да затвориш таба."));
@@ -441,10 +463,10 @@ internal sealed class TableEditor : UserControl, ISaves
     {
         if (!saving)
             AcceptCell();
-        return pageRows.Count(row => row.IsDirty);
+        return pageRows.Count(IsPending);
     }
 
-    public async Task<bool> SaveChangesAsync() => !saving && await SaveRows(pageRows);
+    public async Task<bool> SaveChangesAsync() => !saving && await (Collecting ? CommitAsync() : SaveRows(pageRows));
 
     /// <summary>Пита при незаписани промени. Връща true, ако табът може да се затвори.</summary>
     public async Task<bool> CloseAsync()
@@ -463,15 +485,94 @@ internal sealed class TableEditor : UserControl, ISaves
         if (answer == false)
         {
             // Редовете на примерните таблици остават в паметта и след затварянето.
-            foreach (var row in pageRows)
-                row.Changes.Clear();
-            foreach (var row in pageRows.Where(row => row.IsNew).ToArray())
-                pageRows.Remove(row);
-            Select(current with { Row = Math.Clamp(current.Row, 0, Math.Max(0, pageRows.Count - 1)) });
+            Discard();
             return true;
         }
         FocusGrid();
         return false;
+    }
+
+    private void Discard()
+    {
+        foreach (var row in pageRows)
+        {
+            row.Changes.Clear();
+            row.Deleted = false;
+        }
+        Remove(row => row.IsNew);
+    }
+
+    private void Remove(Func<DemoRow, bool> which)
+    {
+        foreach (var row in pageRows.Where(which).ToArray())
+            pageRows.Remove(row);
+        Select(current with { Row = Math.Clamp(current.Row, 0, Math.Max(0, pageRows.Count - 1)) });
+    }
+
+    // Нов ред, в който нищо не е въведено, при общ запис се пропуска. Иначе стрелка надолу в края би добавила празен ред в базата.
+    private bool IsPending(DemoRow row) => row.IsDirty && !(Collecting && IsBlank(row));
+
+    private static bool IsBlank(DemoRow row) => row.IsNew && row.Changes.Count == 0;
+
+    private Avalonia.Controls.Primitives.ToggleButton CollectButton(string? refused, Action changed)
+    {
+        var button = new Avalonia.Controls.Primitives.ToggleButton
+        {
+            Content = Ui.Text(Tr("Събирай промените")), IsChecked = Collecting, IsEnabled = refused is null,
+            MinHeight = 28, Padding = new Thickness(10, 0), VerticalContentAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(button, refused ?? Tr("Нищо не тръгва към базата, докато не натиснеш „Запиши всички“. Без това редът се записва, щом минеш на друг"));
+        ToolTip.SetShowOnDisabled(button, true);
+        button.Click += async (_, _) =>
+        {
+            // Без общия запис отбелязаното за изтриване няма смисъл, затова събраното първо се решава.
+            if (saving || Collecting && !await CloseAsync())
+            {
+                button.IsChecked = Collecting;
+                return;
+            }
+            if (Collecting)
+                Remove(IsBlank);
+            Collecting = !Collecting;
+            button.IsChecked = Collecting;
+            changed();
+            FocusGrid();
+            Refresh();
+            ReportPending("");
+        };
+        return button;
+    }
+
+    private async Task DiscardAllAsync()
+    {
+        if (saving || CountChanges() is var changes && changes == 0 || TopLevel.GetTopLevel(this) is not Window owner)
+            return;
+        if (await Ui.ConfirmAsync(owner, Tr("Отказ от промените"), Tr($"Да откажа ли всички незаписани промени в „{table.Name}“ (редове: {changes})?"), Tr("Откажи всички")))
+        {
+            Discard();
+            Report(Tr("Всички промени са отменени."));
+        }
+        FocusGrid();
+    }
+
+    /// <summary>При общ запис показва колко редове чакат, а иначе посочения текст.</summary>
+    private void ReportPending(string otherwise)
+    {
+        if (!Collecting)
+            Report(otherwise);
+        else if (!pageRows.Any(IsPending))
+            Report("");
+        else
+        {
+            var (changed, added, deleted) = CountKinds();
+            Report(Tr($"Чакат запис · променени: {changed}, нови: {added}, за изтриване: {deleted} · Ctrl+S записва всички заедно, Esc връща избраното"));
+        }
+    }
+
+    private (int Changed, int Added, int Deleted) CountKinds()
+    {
+        var pending = pageRows.Where(IsPending).ToArray();
+        return (pending.Count(row => row is { IsNew: false, Deleted: false }), pending.Count(row => row.IsNew), pending.Count(row => row.Deleted));
     }
 
     private bool CanChangePage()
@@ -479,7 +580,8 @@ internal sealed class TableEditor : UserControl, ISaves
         if (saving)
             return false;
         AcceptCell();
-        if (!pageRows.Any(row => row.IsDirty))
+        // При общ запис таблицата сама пита какво да стане със събраното.
+        if (Collecting || !pageRows.Any(row => row.IsDirty))
             return true;
 
         Report(Tr("Запиши или отмени промените на страницата, преди да продължиш."));
@@ -648,12 +750,21 @@ internal sealed class TableEditor : UserControl, ISaves
 
     public string Hint => readOnly
         ? Tr("Влачене или Shift + стрелки избира диапазон · Ctrl+C копира")
+        : Collecting ? Tr("Insert нов ред · Enter следващо поле · Esc отмяна · Delete NULL или отбелязване за изтриване · Ctrl+S записва всички промени заедно")
         : Tr("Insert нов ред · Enter следващо поле, запис на последното · Esc отмяна · Delete NULL или изтриване на избрани редове");
 
     private static RowView? ViewOf(Control container) => container.GetVisualDescendants().OfType<RowView>().FirstOrDefault();
 
     private void Refresh()
     {
+        if (commitLive is not null)
+        {
+            var count = Collecting ? pageRows.Count(IsPending) : 0;
+            saveLabel.Text = !Collecting ? Tr("Запиши") : count == 0 ? Tr("Запиши всички") : Tr($"Запиши всички ({count})");
+            Avalonia.Automation.AutomationProperties.SetName((Control)saveLabel.Parent!.Parent!, saveLabel.Text);
+            discard.IsEnabled = count > 0;
+        }
+        discard.IsVisible = Collecting;
         foreach (var view in grid.GetVisualDescendants().OfType<RowView>())
             view.Paint();
     }
@@ -762,8 +873,12 @@ internal sealed class TableEditor : UserControl, ISaves
             case Key.Enter when !readOnly:
                 e.Handled = true;
                 AcceptCell();
-                if (!MoveToEditableField(1))
+                if (MoveToEditableField(1))
+                    break;
+                if (!Collecting)
                     await SaveCommand();
+                else if (current.Row < pageRows.Count - 1)
+                    Select(new Cell(current.Row + 1, FirstEditable(pageRows[current.Row + 1].IsNew)));
                 break;
             case Key.Down when !readOnly && !shift && current.Row >= pageRows.Count - 1:
                 e.Handled = true;
@@ -775,7 +890,7 @@ internal sealed class TableEditor : UserControl, ISaves
                     return;
                 AcceptCell();
                 e.Handled = true;
-                if (readOnly || shift || await SaveRows([pageRows[current.Row]]))
+                if (shift || await LeaveRowAsync())
                     Select(current with
                     {
                         Row = Math.Clamp(current.Row + (e.Key == Key.Up ? -1 : 1), 0, pageRows.Count - 1)
@@ -793,7 +908,7 @@ internal sealed class TableEditor : UserControl, ISaves
                     Key.PageUp => current.Row - VisibleRows,
                     _ => current.Row + VisibleRows
                 };
-                if (readOnly || shift || await SaveRows([pageRows[current.Row]]))
+                if (shift || await LeaveRowAsync())
                     Select(current with { Row = Math.Clamp(target, 0, pageRows.Count - 1) }, shift, wholeRows);
                 break;
             case Key.Left when editing is null:
@@ -854,11 +969,19 @@ internal sealed class TableEditor : UserControl, ISaves
         return false;
     }
 
+    /// <summary>Записва реда, преди изборът да мине на друг. При общ запис той остава да чака.</summary>
+    private Task<bool> LeaveRowAsync() => readOnly || Collecting ? Task.FromResult(true) : SaveRows([pageRows[current.Row]]);
+
     private async Task Insert()
     {
         AcceptCell();
-        if (saving || (pageRows.Count > 0 && !await SaveRows([pageRows[current.Row]])))
+        if (saving || pageRows.Count > 0 && !await LeaveRowAsync())
             return;
+        if (Collecting && pageRows.Count > 0 && IsBlank(pageRows[^1]))
+        {
+            Select(new Cell(pageRows.Count - 1, FirstEditable(isNew: true)));
+            return;
+        }
 
         AddDraft(new DemoRow(new string?[table.Columns.Length], isNew: true));
     }
@@ -869,7 +992,7 @@ internal sealed class TableEditor : UserControl, ISaves
         if (saving || pageRows.Count == 0)
             return;
         var source = pageRows[current.Row];
-        if (!await SaveRows([source]))
+        if (!await LeaveRowAsync())
             return;
 
         var draft = new DemoRow(new string?[table.Columns.Length], isNew: true);
@@ -886,6 +1009,17 @@ internal sealed class TableEditor : UserControl, ISaves
             return;
         var first = Math.Min(anchor.Row, current.Row);
         var rows = pageRows.Skip(first).Take(Math.Abs(anchor.Row - current.Row) + 1).ToArray();
+        if (Collecting)
+        {
+            foreach (var row in rows)
+                row.Deleted = !row.IsNew;
+            foreach (var row in rows.Where(row => row.IsNew))
+                pageRows.Remove(row);
+            Select(new Cell(Math.Clamp(first, 0, Math.Max(0, pageRows.Count - 1)), current.Column));
+            FocusGrid();
+            ReportPending("");
+            return;
+        }
         // Незаписаните нови редове още не са в базата и само се махат от таблицата.
         var stored = rows.Where(row => !row.IsNew).ToArray();
 
@@ -911,7 +1045,7 @@ internal sealed class TableEditor : UserControl, ISaves
                 Remove(stored[..partial.Done]);
                 Select(new Cell(Math.Clamp(first, 0, pageRows.Count - 1), current.Column));
             }
-            Report((error is PartialWriteException ? "" : Tr("Изтриването не успя: ")) + error.Message);
+            Report((error is PartialWriteException or UnknownOutcomeException ? "" : Tr("Изтриването не успя: ")) + error.Message);
         }
         finally
         {
@@ -938,7 +1072,7 @@ internal sealed class TableEditor : UserControl, ISaves
         pageRows.Add(draft);
         FocusGrid();
         Select(new Cell(pageRows.Count - 1, FirstEditable(isNew: true)));
-        Report(Tr("Нов ред · Enter за следващо поле или запис на последното, Esc за отмяна"));
+        Report(Collecting ? Tr("Нов ред · Enter за следващо поле, Esc за отмяна · Ctrl+S записва всички промени заедно") : Tr("Нов ред · Enter за следващо поле или запис на последното, Esc за отмяна"));
     }
 
     private void StartEdit(string initial)
@@ -965,7 +1099,7 @@ internal sealed class TableEditor : UserControl, ISaves
         pageRows[cell.Row].Set(cell.Column,
             table.Columns[cell.Column].Numeric ? NumberText.Normalize(buffer, separator) : buffer);
         StopEditing();
-        Report(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
+        ReportPending(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
     }
 
     private void StopEditing()
@@ -993,11 +1127,15 @@ internal sealed class TableEditor : UserControl, ISaves
             {
                 for (var column = Math.Min(anchor.Column, current.Column); column <= Math.Max(anchor.Column, current.Column); column++)
                     pageRows[row].Changes.Remove(column);
+                pageRows[row].Deleted = false;
             }
             else if (pageRows[row].IsNew)
                 pageRows.RemoveAt(row);
             else
+            {
                 pageRows[row].Changes.Clear();
+                pageRows[row].Deleted = false;
+            }
         }
 
         var lastRow = Math.Max(0, pageRows.Count - 1);
@@ -1014,11 +1152,64 @@ internal sealed class TableEditor : UserControl, ISaves
     {
         if (saving || pageRows.Count == 0)
             return;
+        if (Collecting)
+        {
+            await CommitAsync();
+            return;
+        }
         AcceptCell();
         FocusGrid();
         var rows = Enumerable.Range(Math.Min(anchor.Row, current.Row), Math.Abs(anchor.Row - current.Row) + 1)
             .Select(index => pageRows[index]);
         await SaveRows(rows);
+    }
+
+    /// <summary>Общият запис: всичко чакащо минава заедно или нищо не се записва и редовете остават да чакат.</summary>
+    private async Task<bool> CommitAsync()
+    {
+        AcceptCell();
+        FocusGrid();
+        var pending = pageRows.Where(IsPending).ToArray();
+        if (pending.Length == 0)
+        {
+            Report(Tr("Няма незаписани промени."));
+            return true;
+        }
+        var (changed, added, deleted) = CountKinds();
+        var batch = new RowBatch(pending.Where(row => row.Deleted), pending.Where(row => !row.Deleted));
+        saving = true;
+        try
+        {
+            if (!await commitLive!(batch))
+            {
+                Report(Tr("Записът е отказан. Промените остават незаписани."));
+                return false;
+            }
+            Remove(row => row.Deleted || IsBlank(row));
+            Report(Tr($"Записано наведнъж · променени: {changed}, нови: {added}, изтрити: {deleted} · Обнови за нов ред на подреждане"));
+            return true;
+        }
+        catch (Exception error) when (error is System.Data.Common.DbException or
+                                      InvalidOperationException or OperationCanceledException or FormatException)
+        {
+            var place = batch.Failed is { } failed ? pageRows.IndexOf(failed) : -1;
+            if (place >= 0)
+                Select(current with { Row = place });
+            else
+                Refresh();
+            // Повечето съобщения вече завършват така, а тук то е в началото.
+            var reason = error.Message.Replace(Tr("Нищо не е записано."), "").Trim();
+            Report(error is UnknownOutcomeException ? error.Message
+                : place < 0 ? Tr($"Нищо не е записано. {reason}")
+                : pageRows[place].IsNew ? Tr($"Нищо не е записано. Нов ред: {reason}")
+                : Tr($"Нищо не е записано. Ред {liveOffset + place + 1}: {reason}"));
+            return false;
+        }
+        finally
+        {
+            saving = false;
+            FocusGrid();
+        }
     }
 
     private async Task<bool> SaveRows(IEnumerable<DemoRow> rows)
@@ -1045,7 +1236,7 @@ internal sealed class TableEditor : UserControl, ISaves
                                           InvalidOperationException or OperationCanceledException or FormatException)
             {
                 Refresh();
-                Report((error is PartialWriteException ? "" : Tr("Записът не успя: ")) + error.Message);
+                Report((error is PartialWriteException or UnknownOutcomeException ? "" : Tr("Записът не успя: ")) + error.Message);
                 return false;
             }
             finally
@@ -1089,12 +1280,12 @@ internal sealed class TableEditor : UserControl, ISaves
             }
         }
 
-        for (var row = Math.Min(anchor.Row, current.Row); row <= Math.Max(anchor.Row, current.Row); row++)
+        foreach (var row in SelectedRows.Where(row => !row.Deleted))
             foreach (var column in columns)
-                pageRows[row].Set(column, null);
+                row.Set(column, null);
 
         Refresh();
-        Report(Tr("Зададено NULL в избраните клетки · „Запиши“ за целия избор, Esc за отмяна"));
+        ReportPending(Tr("Зададено NULL в избраните клетки · „Запиши“ за целия избор, Esc за отмяна"));
     }
 
     private void SetValues(Func<DemoRow, int, string> value)
@@ -1107,12 +1298,12 @@ internal sealed class TableEditor : UserControl, ISaves
             Report(Tr($"Датата в {table.Columns[number].Name} е записана като число и се променя само с писане."));
             return;
         }
-        foreach (var row in rows)
+        foreach (var row in rows.Where(row => !row.Deleted))
             foreach (var column in columns)
                 row.Set(column, value(row, column));
         FocusGrid();
         Refresh();
-        Report(Tr("Незаписана промяна · „Запиши“ за целия избор, Esc за отмяна"));
+        ReportPending(Tr("Незаписана промяна · „Запиши“ за целия избор, Esc за отмяна"));
     }
 
     // SQLite може да пази датата и като брой секунди или дни. Текст на нейно място би я развалил.
@@ -1142,7 +1333,7 @@ internal sealed class TableEditor : UserControl, ISaves
             editing = null;
             row.Set(cell.Column, chosen);
             Refresh();
-            Report(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
+            ReportPending(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
         });
         picker.Closed += (_, _) =>
         {
@@ -1193,7 +1384,7 @@ internal sealed class TableEditor : UserControl, ISaves
             {
                 pageRows[cell.Row].Set(cell.Column, editor.Text ?? "");
                 Refresh();
-                Report(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
+                ReportPending(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
             }
             FocusGrid();
         }
@@ -1274,7 +1465,7 @@ internal sealed class TableEditor : UserControl, ISaves
     /// </summary>
     private sealed class RowView : Control
     {
-        private readonly record struct Look(string Text, double Width, FontStyle Style, FontWeight Weight, bool Faded, bool Right);
+        private readonly record struct Look(string Text, double Width, FontStyle Style, FontWeight Weight, bool Faded, bool Right, bool Struck);
 
         private const double Gap = 7;
         private const double Faded = 0.65;
@@ -1519,7 +1710,7 @@ internal sealed class TableEditor : UserControl, ISaves
                     ? owner.wholeRows && Between(index, owner.anchor.Row, owner.current.Row)
                     : owner.Includes(position);
                 var own = position == owner.current ? Active : selected ? Selected
-                    : column >= 0 && row.Changes.ContainsKey(column) ? Changed : index % 2 == 0 ? Stripe : null;
+                    : row.Deleted ? Removed : column >= 0 && row.Changes.ContainsKey(column) ? Changed : index % 2 == 0 ? Stripe : null;
                 if (own != background)
                 {
                     FillBackground();
@@ -1555,7 +1746,7 @@ internal sealed class TableEditor : UserControl, ISaves
                     unset ? "—" : value is null ? "NULL" : value.Length == 0 ? "\"\"" : value == "NULL" ? "\"NULL\"" : OneLine(value), room,
                     unset || value is null ? FontStyle.Italic : FontStyle.Normal,
                     (column < 0 ? row.IsDirty : changed) ? FontWeight.Bold : FontWeight.Normal,
-                    unset || value is null || column < 0, column < 0 || owner.AlignsRight(column)));
+                    unset || value is null || column < 0, column < 0 || owner.AlignsRight(column), column >= 0 && row.Deleted));
                 layout.Draw(context, new Point(x + Gap, Snap((height - line - Math.Ceiling(layout.Height * scale) / scale) / 2)));
             }
         }
@@ -1573,7 +1764,7 @@ internal sealed class TableEditor : UserControl, ISaves
                 brush = new SolidColorBrush(solid.Color, solid.Opacity * Faded);
             var layout = new TextLayout(look.Text, new Typeface(GetValue(TextElement.FontFamilyProperty), look.Style, look.Weight),
                 Ui.TextSize, brush, look.Right ? TextAlignment.Right : TextAlignment.Left, TextWrapping.NoWrap,
-                TextTrimming.CharacterEllipsis, maxWidth: look.Width, maxLines: 1);
+                TextTrimming.CharacterEllipsis, look.Struck ? TextDecorations.Strikethrough : null, maxWidth: look.Width, maxLines: 1);
             texts[slot] = (look, layout);
             return layout;
         }
@@ -1592,7 +1783,7 @@ internal sealed class TableEditor : UserControl, ISaves
             protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Text;
 
             protected override string? GetNameCore() => view.Index is var index && index >= 0 && index < view.owner.pageRows.Count
-                ? string.Join("; ", view.owner.table.Columns.Select((column, at) =>
+                ? (view.owner.pageRows[index].Deleted ? Tr("За изтриване") + "; " : "") + string.Join("; ", view.owner.table.Columns.Select((column, at) =>
                     column.Name + ": " + OneLine(view.owner.Shown(view.owner.pageRows[index], at) ?? "NULL")))
                 : null;
         }
@@ -1601,6 +1792,7 @@ internal sealed class TableEditor : UserControl, ISaves
         private static readonly IBrush Active = new ImmutableSolidColorBrush(Color.FromArgb(114, 55, 144, 222));
         private static readonly IBrush Selected = new ImmutableSolidColorBrush(Color.FromArgb(61, 55, 144, 222));
         private static readonly IBrush Changed = new ImmutableSolidColorBrush(Color.FromArgb(56, 240, 180, 92));
+        private static readonly IBrush Removed = new ImmutableSolidColorBrush(Color.FromArgb(64, 226, 84, 84));
         private static readonly IBrush Stripe = new ImmutableSolidColorBrush(Color.FromArgb(13, 118, 137, 161));
     }
 }

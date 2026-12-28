@@ -414,72 +414,114 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     public override SqlStatement SaveStatement(SqlTable table, SqlColumn[] columns, DemoRow row) => RowWriter.Save(table, columns, row);
     public override SqlStatement DeleteStatement(SqlTable table, SqlColumn[] columns, DemoRow row) => RowWriter.Delete(table, columns, row);
 
-    public override async Task SaveRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false)
+    public override async Task WriteRowsAsync(SqlTable table, SqlColumn[] columns, RowBatch batch)
     {
         var token = lifetime.Token;
+        batch.Prepare(row => RowWriter.Save(table, columns, row), row => RowWriter.Delete(table, columns, row));
+        await using var connection = await OpenForWriteAsync(table, columns, withoutRollback: false);
+        await using var transaction = await connection.BeginTransactionAsync(token);
+        Dictionary<DemoRow, string?[]> saved = [];
+        await batch.RunAsync(new RowCommands
+        {
+            Save = async (row, statement) => saved[row] = await SaveOneAsync(connection, transaction, table, columns, row, statement, withoutRollback: false),
+            Delete = async (_, statement) =>
+            {
+                await using var command = Command(connection, transaction, statement);
+                return await command.ExecuteNonQueryAsync(token);
+            },
+            Finds = async statement =>
+            {
+                // Така се вижда последното състояние, а не това от началото на транзакцията.
+                await using var command = Command(connection, transaction, statement with { Text = statement.Text + " FOR UPDATE" });
+                return await command.ExecuteScalarAsync(token) is not null;
+            },
+            Run = async sql =>
+            {
+                await using var command = new MySqlCommand(sql, connection, transaction);
+                await command.ExecuteNonQueryAsync(token);
+            },
+            DependsOnOthers = error => error is MySqlException { ErrorCode: MySqlErrorCode.DuplicateKeyEntry or MySqlErrorCode.RowIsReferenced or
+                MySqlErrorCode.RowIsReferenced2 or MySqlErrorCode.NoReferencedRow or MySqlErrorCode.NoReferencedRow2 },
+            Refused = _ => new InvalidOperationException(NotAffected)
+        });
+        await batch.CommitAsync(() => transaction.CommitAsync(CancellationToken.None),
+            error => error is MySqlException { SqlState: { } state } && !state.StartsWith("08", StringComparison.Ordinal));
+        foreach (var row in batch.Saved)
+            row.Accept(saved[row]);
+    }
+
+    public override async Task SaveRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false)
+    {
+        if (!withoutRollback)
+        {
+            await base.SaveRowsAsync(table, columns, rows);
+            return;
+        }
         var statements = rows.Select(row => RowWriter.Save(table, columns, row)).ToArray();
         await using var connection = await OpenForWriteAsync(table, columns, withoutRollback);
-        await using var transaction = await connection.BeginTransactionAsync(token);
-        var keys = Enumerable.Range(0, columns.Length).Where(i => columns[i].Primary).ToArray();
+        await using var transaction = await connection.BeginTransactionAsync(lifetime.Token);
         List<(DemoRow Row, string?[] Values)> saved = [];
 
         for (var index = 0; index < rows.Length; index++)
         {
             try
             {
-                saved.Add((rows[index], await SaveOneAsync(rows[index], statements[index])));
+                saved.Add((rows[index], await SaveOneAsync(connection, transaction, table, columns, rows[index], statements[index], withoutRollback)));
             }
-            catch (Exception error) when (withoutRollback && index > 0 &&
-                error is (MySqlException or InvalidOperationException))
+            catch (Exception error) when (index > 0 && error is (MySqlException or InvalidOperationException))
             {
                 Accept();
                 throw new PartialWriteException(index, Tr($"Записани са {index} от {rows.Length} реда. Следващият спря: {error.Message}"), error);
             }
         }
 
-        await transaction.CommitAsync(token);
+        await transaction.CommitAsync(lifetime.Token);
         Accept();
 
         void Accept()
         {
             foreach (var (row, values) in saved)
-            {
-                row.Values = values;
-                row.IsNew = false;
-                row.Changes.Clear();
-            }
+                row.Accept(values);
         }
+    }
 
-        async Task<string?[]> SaveOneAsync(DemoRow row, SqlStatement statement)
+    /// <summary>Записва реда и го връща, както е в базата.</summary>
+    private async Task<string?[]> SaveOneAsync(MySqlConnection connection, MySqlTransaction transaction, SqlTable table, SqlColumn[] columns, DemoRow row,
+        SqlStatement statement, bool withoutRollback)
+    {
+        var token = lifetime.Token;
+        var insertedId = await ExecuteOneAsync(connection, transaction, statement);
+
+        await using var read = connection.CreateCommand();
+        read.Transaction = transaction;
+        var keyConditions = Enumerable.Range(0, columns.Length).Where(i => columns[i].Primary).Select(i =>
         {
-            var insertedId = await ExecuteOneAsync(connection, transaction, statement);
-
-            await using var read = connection.CreateCommand();
-            read.Transaction = transaction;
-            var keyConditions = keys.Select(i =>
-            {
-                read.Parameters.AddWithValue($"@key{i}",
-                    row.IsNew && columns[i].Extra.Contains("auto_increment", StringComparison.OrdinalIgnoreCase)
-                        ? insertedId : RowWriter.Value(columns[i], row.Value(i)));
-                return $"{Quote(columns[i].Name)} = @key{i}";
-            });
-            read.CommandText = $"SELECT {string.Join(", ", columns.Select(column => Field(column, fullValues: true)))} " +
-                $"FROM {Quote(table.Schema)}.{Quote(table.Name)} WHERE {string.Join(" AND ", keyConditions)}";
-            await using var reader = await read.ExecuteReaderAsync(token);
-            if (!await reader.ReadAsync(token))
-                throw new InvalidOperationException(withoutRollback
-                    ? Tr("Редът е изпратен, но после не беше намерен. Натисни „Обнови“ и провери таблицата.")
-                    : Tr("Записаният ред не беше намерен. Записът е отменен."));
-            var actual = new string?[columns.Length];
-            for (var i = 0; i < actual.Length; i++)
-                if (!reader.IsDBNull(i))
-                    actual[i] = Display(reader, i);
-            return ShortFloats(columns, actual);
-        }
+            read.Parameters.AddWithValue($"@key{i}",
+                row.IsNew && columns[i].Extra.Contains("auto_increment", StringComparison.OrdinalIgnoreCase)
+                    ? insertedId : RowWriter.Value(columns[i], row.Value(i)));
+            return $"{Quote(columns[i].Name)} = @key{i}";
+        });
+        read.CommandText = $"SELECT {string.Join(", ", columns.Select(column => Field(column, fullValues: true)))} " +
+            $"FROM {Quote(table.Schema)}.{Quote(table.Name)} WHERE {string.Join(" AND ", keyConditions)}";
+        await using var reader = await read.ExecuteReaderAsync(token);
+        if (!await reader.ReadAsync(token))
+            throw new InvalidOperationException(withoutRollback
+                ? Tr("Редът е изпратен, но после не беше намерен. Натисни „Обнови“ и провери таблицата.")
+                : Tr("Записаният ред не беше намерен. Записът е отменен."));
+        var actual = new string?[columns.Length];
+        for (var i = 0; i < actual.Length; i++)
+            if (!reader.IsDBNull(i))
+                actual[i] = Display(reader, i);
+        return ShortFloats(columns, actual);
     }
 
     public override async Task DeleteRowsAsync(SqlTable table, SqlColumn[] columns, DemoRow[] rows, bool withoutRollback = false)
     {
+        if (!withoutRollback)
+        {
+            await base.DeleteRowsAsync(table, columns, rows);
+            return;
+        }
         var statements = rows.Select(row => RowWriter.Delete(table, columns, row)).ToArray();
         await using var connection = await OpenForWriteAsync(table, columns, withoutRollback);
         await using var transaction = await connection.BeginTransactionAsync(lifetime.Token);
@@ -489,8 +531,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             {
                 await ExecuteOneAsync(connection, transaction, statements[index]);
             }
-            catch (Exception error) when (withoutRollback && index > 0 &&
-                error is (MySqlException or InvalidOperationException))
+            catch (Exception error) when (index > 0 && error is (MySqlException or InvalidOperationException))
             {
                 throw new PartialWriteException(index, Tr($"Изтрити са {index} от {rows.Length} реда. Следващият спря: {error.Message}"), error);
             }
@@ -806,14 +847,20 @@ internal sealed partial class MySqlBrowser : SqlBrowser
 
     private async Task<long> ExecuteOneAsync(MySqlConnection connection, MySqlTransaction transaction, SqlStatement statement)
     {
-        await using var command = connection.CreateCommand();
-        command.Transaction = transaction;
-        command.CommandText = statement.Text;
+        await using var command = Command(connection, transaction, statement);
+        if (await command.ExecuteNonQueryAsync(lifetime.Token) != 1)
+            throw new InvalidOperationException(NotAffected);
+        return command.LastInsertedId;
+    }
+
+    private static string NotAffected => Tr("Редът е променен или изтрит от друга сесия и не беше засегнат.");
+
+    private static MySqlCommand Command(MySqlConnection connection, MySqlTransaction transaction, SqlStatement statement)
+    {
+        var command = new MySqlCommand(statement.Text, connection, transaction);
         foreach (var (name, value) in statement.Parameters)
             command.Parameters.AddWithValue(name, value);
-        if (await command.ExecuteNonQueryAsync(lifetime.Token) != 1)
-            throw new InvalidOperationException(Tr("Редът е променен или изтрит от друга сесия и не беше засегнат."));
-        return command.LastInsertedId;
+        return command;
     }
 
     public static bool IsGenerated(SqlColumn column) =>
