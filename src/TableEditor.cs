@@ -1,12 +1,17 @@
 using Avalonia.Input.Platform;
 using System.Collections.ObjectModel;
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Avalonia.Media.TextFormatting;
 using Avalonia.Threading;
 using Avalonia.Styling;
 using Avalonia.VisualTree;
@@ -72,7 +77,6 @@ internal sealed class TableEditor : UserControl, ISaves
         grid = new ListBox
         {
             ItemsSource = pageRows,
-            ItemTemplate = new FuncDataTemplate<DemoRow>((row, _) => row is null ? null : new RowView(this, row), false),
             Padding = new Thickness(0),
             Background = Brushes.Transparent,
             Focusable = true
@@ -86,12 +90,44 @@ internal sealed class TableEditor : UserControl, ISaves
                 new Setter(FocusableProperty, false)
             }
         });
+        // Клетките са в шаблона на реда, а не в съдържанието му. Така при превъртане редът се рисува с други данни,
+        // вместо да се създава наново. Името е това, по което темата оцветява реда под мишката.
+        // Класът е нужен, защото стиловете важат и за списъка с възможни стойности, който се отваря от клетка.
+        grid.Styles.Add(new Avalonia.Styling.Style(selector => selector.OfType<ListBoxItem>().Class("row"))
+        {
+            Setters =
+            {
+                new Setter(TemplateProperty, new FuncControlTemplate<ListBoxItem>((_, scope) =>
+                    new ContentPresenter { Name = "PART_ContentPresenter", Content = new RowView(this) }.RegisterInNameScope(scope)))
+            }
+        });
         ScrollViewer.SetHorizontalScrollBarVisibility(grid, Avalonia.Controls.Primitives.ScrollBarVisibility.Auto);
         grid.AddHandler(ScrollViewer.ScrollChangedEvent, (_, e) =>
         {
-            if (e.Source is ScrollViewer viewer && ReferenceEquals(viewer, GridScroll))
-                headerScroll!.Offset = new Vector(viewer.Offset.X, 0);
+            if (e.Source is not ScrollViewer viewer || !ReferenceEquals(viewer, GridScroll))
+                return;
+            headerScroll!.Offset = new Vector(viewer.Offset.X, 0);
+            // Редовете рисуват само колоните, които се виждат.
+            var range = (viewer.Offset.X, viewer.Offset.X + viewer.Viewport.Width);
+            if (range == VisibleRange)
+                return;
+            VisibleRange = range;
+            foreach (var view in grid.GetVisualDescendants().OfType<RowView>())
+                view.InvalidateVisual();
         });
+        // Списъкът знае номера на реда чак след подреждането, затова се помни тук.
+        grid.ContainerPrepared += (_, e) =>
+        {
+            e.Container.Tag = e.Index;
+            e.Container.Classes.Add("row");
+            ViewOf(e.Container)?.Paint();
+        };
+        grid.ContainerIndexChanged += (_, e) => e.Container.Tag = e.NewIndex;
+        grid.ContainerClearing += (_, e) =>
+        {
+            e.Container.Tag = null;
+            ViewOf(e.Container)?.DropOverlay();
+        };
         grid.AddHandler(KeyDownEvent, OnGridKey, RoutingStrategies.Tunnel);
         AttachedToVisualTree += (_, _) => AppSettings.DecimalSignChanged += OnDecimalSignChanged;
         DetachedFromVisualTree += (_, _) => StopDragging();
@@ -398,6 +434,9 @@ internal sealed class TableEditor : UserControl, ISaves
 
     private const double NumberWidth = 52;
 
+    /// <summary>Частта от реда, която се вижда. До първото подреждане се рисува целият.</summary>
+    private (double Left, double Right) VisibleRange { get; set; } = (0, double.PositiveInfinity);
+
     private ColumnDefinitions ColumnWidths()
     {
         var definition = new ColumnDefinitions();
@@ -406,10 +445,6 @@ internal sealed class TableEditor : UserControl, ISaves
             definition.Add(new ColumnDefinition(new GridLength(width)));
         return definition;
     }
-
-    private Grid CreateColumns() =>
-        new Grid { ColumnDefinitions = ColumnWidths(), HorizontalAlignment = HorizontalAlignment.Left }
-            .Use(HeightProperty, Ui.RowHeight);
 
     /// <summary>Нагласява ширините по първите редове. После не ги мени, за да не скачат колоните при прелистване.</summary>
     private void MeasureColumns(IReadOnlyList<string?[]> rows)
@@ -526,6 +561,8 @@ internal sealed class TableEditor : UserControl, ISaves
     public string Hint => readOnly
         ? Tr("Влачене или Shift + стрелки избира диапазон · Ctrl+C копира")
         : Tr("Insert нов ред · Enter следващо поле, запис на последното · Esc отмяна · Delete NULL или изтриване на избрани редове");
+
+    private static RowView? ViewOf(Control container) => container.GetVisualDescendants().OfType<RowView>().FirstOrDefault();
 
     private void Refresh()
     {
@@ -1122,14 +1159,39 @@ internal sealed class TableEditor : UserControl, ISaves
             ShowColumn(column);
     }
 
-    private sealed class RowView : Border
+    /// <summary>
+    /// Един ред. Клетките се рисуват направо, защото по няколко контроли за всяка правят превъртането бавно,
+    /// когато на екрана се виждат много колони. Контроли има само в клетката, която се редактира или предлага избор.
+    /// </summary>
+    private sealed class RowView : Control
     {
-        private readonly TableEditor owner;
-        private readonly DemoRow row;
-        private readonly Border[] cells;
-        private readonly Grid columns;
+        private readonly record struct Look(string Text, double Width, FontStyle Style, FontWeight Weight, bool Faded, bool Right);
 
-        public Border CellAt(int column) => cells[column + 1];
+        private const double Gap = 7;
+        private const double Faded = 0.65;
+
+        private readonly TableEditor owner;
+        private readonly (Look Look, TextLayout Layout)?[] texts;
+        private Control? overlay;
+        private int overlayColumn = -1;
+
+        public RowView(TableEditor owner)
+        {
+            this.owner = owner;
+            texts = new (Look, TextLayout)?[owner.table.Columns.Length + 1];
+            HorizontalAlignment = HorizontalAlignment.Left;
+            ClipToBounds = true;
+            this.Use(HeightProperty, Ui.RowHeight);
+            AttachedToVisualTree += (_, _) => Paint();
+            DetachedFromVisualTree += (_, _) => ForgetTexts();
+            PointerPressed += OnPressed;
+            DoubleTapped += OnDoubleTapped;
+        }
+
+        public int Index => this.FindAncestorOfType<ListBoxItem>()?.Tag is int index ? index : -1;
+
+        /// <summary>Мястото на клетката, ако в нея има поле за писане или стрелка за избор.</summary>
+        public Control? CellAt(int column) => column == overlayColumn ? overlay : null;
 
         // Не взима фокуса, за да продължат клавишите да работят в таблицата.
         private Button PickerButton(int column)
@@ -1145,135 +1207,278 @@ internal sealed class TableEditor : UserControl, ISaves
             return button;
         }
 
-        public void ApplyWidths() => owner.ApplyWidths(columns);
-
-        public RowView(TableEditor owner, DemoRow row)
+        private int ColumnAt(double x)
         {
-            this.owner = owner;
-            this.row = row;
-            var content = owner.CreateColumns();
-            Child = content;
-            columns = content;
-            cells = new Border[owner.table.Columns.Length + 1];
-            for (var i = 0; i < cells.Length; i++)
-            {
-                var column = i - 1;
-                var cell = new Border
-                {
-                    Tag = column,
-                    BorderThickness = new Thickness(0, 0, 1, 1),
-                    BorderBrush = new SolidColorBrush(Color.FromArgb(32, 132, 145, 161))
-                };
-                cells[i] = cell;
-                Grid.SetColumn(cell, i);
-                content.Children.Add(cell);
-                cell.PointerPressed += (_, e) =>
-                {
-                    if (owner.saving || e.Source is TextBox || Index < 0 || !e.GetCurrentPoint(cell).Properties.IsLeftButtonPressed)
-                        return;
-                    owner.AcceptCell();
-                    owner.FocusGrid();
-                    owner.dragging = true;
-                    owner.Select(new Cell(Index, column < 0 ? 0 : column),
-                        e.KeyModifiers.HasFlag(KeyModifiers.Shift), rows: column < 0, scroll: false);
-                    e.Handled = true;
-                };
-                cell.DoubleTapped += (_, e) =>
-                {
-                    if (owner.saving || column < 0 || Index < 0 || !owner.CanEdit(new Cell(Index, column)))
-                        return;
-                    owner.Select(new Cell(Index, column), scroll: false);
-                    if (owner.table.Columns[column].Multiline)
-                        owner.OpenLongEditor();
-                    else if (owner.editing is null)
-                        owner.StartEdit(owner.Shown(row, column) ?? "");
-                    e.Handled = true;
-                };
-            }
-            AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(Paint);
+            var column = -1;
+            for (var right = NumberWidth; x >= right && column < owner.widths.Length - 1; right += owner.widths[column])
+                column++;
+            return column;
         }
 
-        public int Index => this.GetVisualAncestors().OfType<ListBoxItem>().FirstOrDefault() is { } item
-            ? owner.grid.IndexFromContainer(item) : -1;
+        private Rect Place(int column) => column < 0 ? new Rect(0, 0, NumberWidth, Bounds.Height)
+            : new Rect(NumberWidth + owner.widths.Take(column).Sum(), 0, owner.widths[column], Bounds.Height);
 
+        private void OnPressed(object? sender, PointerPressedEventArgs e)
+        {
+            if (owner.saving || (e.Source as Visual)?.FindAncestorOfType<TextBox>(includeSelf: true) is not null ||
+                Index < 0 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                return;
+            var column = ColumnAt(e.GetPosition(this).X);
+            owner.AcceptCell();
+            owner.FocusGrid();
+            owner.dragging = true;
+            owner.Select(new Cell(Index, column < 0 ? 0 : column),
+                e.KeyModifiers.HasFlag(KeyModifiers.Shift), rows: column < 0, scroll: false);
+            e.Handled = true;
+        }
+
+        private void OnDoubleTapped(object? sender, TappedEventArgs e)
+        {
+            var column = ColumnAt(e.GetPosition(this).X);
+            if (owner.saving || column < 0 || Index < 0 || !owner.CanEdit(new Cell(Index, column)))
+                return;
+            owner.Select(new Cell(Index, column), scroll: false);
+            if (owner.table.Columns[column].Multiline)
+                owner.OpenLongEditor();
+            else if (owner.editing is null)
+                owner.StartEdit(owner.Shown(owner.pageRows[Index], column) ?? "");
+            e.Handled = true;
+        }
+
+        public void ApplyWidths()
+        {
+            InvalidateMeasure();
+            InvalidateArrange();
+            InvalidateVisual();
+        }
+
+        /// <summary>Показва наново реда, който списъкът е сложил тук.</summary>
         public void Paint()
         {
             var index = Index;
-            if (index < 0 || index >= owner.pageRows.Count || !ReferenceEquals(row, owner.pageRows[index]))
+            if (index < 0 || index >= owner.pageRows.Count)
                 return;
-
-            ApplyWidths();
-            for (int i = 0; i < cells.Length; i++)
+            var position = owner.current;
+            if (owner.editing is { } edited && edited.Row == index)
             {
-                var column = i - 1;
-                var cell = cells[i];
-                var position = new Cell(index, column);
-                var active = position == owner.current;
-                var selected = column < 0
-                    ? owner.wholeRows && Between(index, owner.anchor.Row, owner.current.Row)
-                    : owner.Includes(position);
-                var changed = column >= 0 && row.Changes.ContainsKey(column);
-                cell.Background = active ? Active : selected ? Selected : changed ? Changed : (index % 2 == 0 ? Stripe : Brushes.Transparent);
-                if (column >= 0 && position == owner.editing)
+                if (overlay is not TextBox || overlayColumn != edited.Column)
+                    ShowOverlay(Editor(edited), edited.Column);
+            }
+            else if (position.Row == index && owner.CanPick(position))
+            {
+                // Рамката заема цялата клетка, за да се отвори изборът под нея, а щракванията минават през нея към реда.
+                if (overlay is not Border || overlayColumn != position.Column)
                 {
-                    if (cell.Child is TextBox)
-                        continue;
-
-                    var editor = new TextBox
-                    {
-                        Text = owner.buffer, MinHeight = 0, Padding = new Thickness(5, 0),
-                        VerticalContentAlignment = VerticalAlignment.Center, FontSize = Ui.TextSize,
-                        VerticalAlignment = VerticalAlignment.Stretch, CornerRadius = new CornerRadius(0),
-                        TextAlignment = owner.AlignsRight(column) ? TextAlignment.Right : TextAlignment.Left
-                    };
-                    if (owner.CanPick(position))
-                        editor.InnerRightContent = PickerButton(column);
-                    editor.PropertyChanged += (_, change) =>
-                    {
-                        if (change.Property == TextBox.TextProperty && owner.editing == position)
-                            owner.buffer = editor.Text ?? "";
-                    };
-                    cell.Child = editor;
-                    Dispatcher.UIThread.Post(() =>
-                    {
-                        if (editor.IsAttachedToVisualTree() && owner.editing == position)
-                        {
-                            editor.Focus();
-                            editor.CaretIndex = editor.Text?.Length ?? 0;
-                        }
-                    });
-                    continue;
+                    var arrow = PickerButton(position.Column);
+                    arrow.HorizontalAlignment = HorizontalAlignment.Right;
+                    ShowOverlay(new Border { Child = arrow }, position.Column);
                 }
+            }
+            else
+                DropOverlay();
+            InvalidateVisual();
+        }
 
-                var value = column < 0 ? (row.IsNew ? "+" : (owner.liveOffset + owner.pageIndex * owner.pageSize + index + 1).ToString()) : owner.Shown(row, column);
-                var unset = column >= 0 && row.IsNew && !row.Changes.ContainsKey(column);
-                var dirty = column < 0 ? row.IsDirty : row.Changes.ContainsKey(column);
-                var text = cell.Child as TextBlock ?? new TextBlock
+        private TextBox Editor(Cell position)
+        {
+            var editor = new TextBox
+            {
+                Text = owner.buffer, MinHeight = 0, Padding = new Thickness(5, 0),
+                VerticalContentAlignment = VerticalAlignment.Center, FontSize = Ui.TextSize,
+                VerticalAlignment = VerticalAlignment.Stretch, CornerRadius = new CornerRadius(0),
+                TextAlignment = owner.AlignsRight(position.Column) ? TextAlignment.Right : TextAlignment.Left
+            };
+            if (owner.CanPick(position))
+                editor.InnerRightContent = PickerButton(position.Column);
+            editor.PropertyChanged += (_, change) =>
+            {
+                if (change.Property == TextBox.TextProperty && owner.editing == position)
+                    owner.buffer = editor.Text ?? "";
+            };
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (editor.IsAttachedToVisualTree() && owner.editing == position)
                 {
-                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis, FontSize = Ui.TextSize,
-                    TextAlignment = column < 0 || owner.AlignsRight(column) ? TextAlignment.Right : TextAlignment.Left
-                };
-                text.Text = unset ? "—" : value is null ? "NULL" : value.Length == 0 ? "\"\"" :
-                    value == "NULL" ? "\"NULL\"" : value.Replace('\n', ' ').Replace('\r', ' ');
-                text.FontStyle = unset || value is null ? FontStyle.Italic : FontStyle.Normal;
-                text.Opacity = unset || value is null || column < 0 ? 0.65 : 1;
-                text.FontWeight = dirty ? FontWeight.Bold : FontWeight.Normal;
-                if (active && column >= 0 && owner.CanPick(position))
-                {
-                    var arrow = PickerButton(column);
-                    Grid.SetColumn(arrow, 1);
-                    cell.Child = null;
-                    cell.Child = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Children = { text, arrow } };
+                    editor.Focus();
+                    editor.CaretIndex = editor.Text?.Length ?? 0;
                 }
-                else if (cell.Child != text)
-                    cell.Child = text;
+            });
+            return editor;
+        }
+
+        private void ShowOverlay(Control control, int column)
+        {
+            DropOverlay();
+            overlay = control;
+            overlayColumn = column;
+            LogicalChildren.Add(control);
+            VisualChildren.Add(control);
+            InvalidateMeasure();
+        }
+
+        /// <summary>Полето за писане не бива да остава в ред, който чака да се използва за други данни.</summary>
+        public void DropOverlay()
+        {
+            if (overlay is not { } control)
+                return;
+            overlay = null;
+            overlayColumn = -1;
+            VisualChildren.Remove(control);
+            LogicalChildren.Remove(control);
+        }
+
+        private Size Inside(int column) => new(Math.Max(0, owner.widths[column] - 1), Math.Max(0, Height - 1));
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            overlay?.Measure(Inside(overlayColumn));
+            return new Size(NumberWidth + owner.widths.Sum(), 0);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            overlay?.Arrange(new Rect(Place(overlayColumn).Position, Inside(overlayColumn)));
+            return finalSize;
+        }
+
+        protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+        {
+            base.OnPropertyChanged(change);
+            if (change.Property != TextElement.ForegroundProperty && change.Property != TextElement.FontFamilyProperty)
+                return;
+            ForgetTexts();
+            InvalidateVisual();
+        }
+
+        private void ForgetTexts()
+        {
+            for (var index = 0; index < texts.Length; index++)
+            {
+                texts[index]?.Layout.Dispose();
+                texts[index] = null;
             }
         }
 
-        private static readonly IBrush Active = new SolidColorBrush(Color.FromArgb(114, 55, 144, 222));
-        private static readonly IBrush Selected = new SolidColorBrush(Color.FromArgb(61, 55, 144, 222));
-        private static readonly IBrush Changed = new SolidColorBrush(Color.FromArgb(56, 240, 180, 92));
-        private static readonly IBrush Stripe = new SolidColorBrush(Color.FromArgb(13, 118, 137, 161));
+        public override void Render(DrawingContext context)
+        {
+            var index = Index;
+            if (index < 0 || index >= owner.pageRows.Count)
+                return;
+            var row = owner.pageRows[index];
+            // Линиите се слагат точно върху пикселите на екрана, за да не се размиват при 125% и 150%.
+            var scale = LayoutHelper.GetLayoutScale(this);
+            var line = Math.Max(1, Math.Round(scale)) / scale;
+            double Snap(double value) => Math.Round(value * scale) / scale;
+            var height = Bounds.Height;
+            var (first, last) = owner.VisibleRange;
+            // Щракванията се хващат само там, където е рисувано.
+            context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
+
+            // Първо всички фонове, после линиите и накрая текстът. Разбъркани се рисуват няколко пъти по-бавно от видеокартата.
+            var visible = new List<(int Column, double Left, double Right)>();
+            var left = 0d;
+            for (var column = -1; column < owner.widths.Length && left < last; column++)
+            {
+                var right = left + (column < 0 ? NumberWidth : owner.widths[column]);
+                if (right > first)
+                    visible.Add((column, left, right));
+                left = right;
+            }
+            if (visible.Count == 0)
+                return;
+
+            IBrush? background = null;
+            var from = Snap(visible[0].Left);
+            var to = from;
+            foreach (var (column, _, right) in visible)
+            {
+                var position = new Cell(index, column);
+                var selected = column < 0
+                    ? owner.wholeRows && Between(index, owner.anchor.Row, owner.current.Row)
+                    : owner.Includes(position);
+                var own = position == owner.current ? Active : selected ? Selected
+                    : column >= 0 && row.Changes.ContainsKey(column) ? Changed : index % 2 == 0 ? Stripe : null;
+                if (own != background)
+                {
+                    FillBackground();
+                    (background, from) = (own, to);
+                }
+                to = Snap(right);
+            }
+            FillBackground();
+
+            void FillBackground()
+            {
+                if (background is not null && to > from)
+                    context.FillRectangle(background, new Rect(from, 0, to - from, height));
+            }
+
+            var start = Snap(visible[0].Left);
+            context.FillRectangle(Lines, new Rect(start, height - line, Snap(visible[^1].Right) - start, line));
+            foreach (var (_, _, right) in visible)
+                context.FillRectangle(Lines, new Rect(Snap(right) - line, 0, line, height - line));
+
+            foreach (var (column, x, right) in visible)
+            {
+                if (column >= 0 && overlay is TextBox && column == overlayColumn)
+                    continue;
+
+                var changed = column >= 0 && row.Changes.ContainsKey(column);
+                var value = column < 0 ? (row.IsNew ? "+" : (owner.liveOffset + owner.pageIndex * owner.pageSize + index + 1).ToString()) : owner.Shown(row, column);
+                var unset = column >= 0 && row.IsNew && !changed;
+                var room = right - x - line - 2 * Gap - (column >= 0 && column == overlayColumn && overlay is Border { Child: { } arrow } ? arrow.DesiredSize.Width : 0);
+                if (room <= 0)
+                    continue;
+                var layout = Layout(column + 1, new Look(
+                    unset ? "—" : value is null ? "NULL" : value.Length == 0 ? "\"\"" : value == "NULL" ? "\"NULL\"" : OneLine(value), room,
+                    unset || value is null ? FontStyle.Italic : FontStyle.Normal,
+                    (column < 0 ? row.IsDirty : changed) ? FontWeight.Bold : FontWeight.Normal,
+                    unset || value is null || column < 0, column < 0 || owner.AlignsRight(column)));
+                layout.Draw(context, new Point(x + Gap, Snap((height - line - Math.Ceiling(layout.Height * scale) / scale) / 2)));
+            }
+        }
+
+        private TextLayout Layout(int slot, Look look)
+        {
+            if (texts[slot] is { } ready)
+            {
+                if (ready.Look == look)
+                    return ready.Layout;
+                ready.Layout.Dispose();
+            }
+            var brush = GetValue(TextElement.ForegroundProperty);
+            if (look.Faded && brush is ISolidColorBrush solid)
+                brush = new SolidColorBrush(solid.Color, solid.Opacity * Faded);
+            var layout = new TextLayout(look.Text, new Typeface(GetValue(TextElement.FontFamilyProperty), look.Style, look.Weight),
+                Ui.TextSize, brush, look.Right ? TextAlignment.Right : TextAlignment.Left, TextWrapping.NoWrap,
+                TextTrimming.CharacterEllipsis, maxWidth: look.Width, maxLines: 1);
+            texts[slot] = (look, layout);
+            return layout;
+        }
+
+        // Дългият текст се подрежда целият, дори да се вижда само началото му. Толкова знака стигат и за най-широката колона.
+        private const int ShownLength = 1000;
+
+        private static string OneLine(string value) =>
+            (value.Length > ShownLength ? value[..ShownLength] + "…" : value).Replace('\n', ' ').Replace('\r', ' ');
+
+        protected override AutomationPeer OnCreateAutomationPeer() => new Peer(this);
+
+        /// <summary>Екранните четци виждат реда като текст със стойностите му.</summary>
+        private sealed class Peer(RowView view) : ControlAutomationPeer(view)
+        {
+            protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Text;
+
+            protected override string? GetNameCore() => view.Index is var index && index >= 0 && index < view.owner.pageRows.Count
+                ? string.Join("; ", view.owner.table.Columns.Select((column, at) =>
+                    column.Name + ": " + OneLine(view.owner.Shown(view.owner.pageRows[index], at) ?? "NULL")))
+                : null;
+        }
+
+        private static readonly IBrush Lines = new ImmutableSolidColorBrush(Color.FromArgb(32, 132, 145, 161));
+        private static readonly IBrush Active = new ImmutableSolidColorBrush(Color.FromArgb(114, 55, 144, 222));
+        private static readonly IBrush Selected = new ImmutableSolidColorBrush(Color.FromArgb(61, 55, 144, 222));
+        private static readonly IBrush Changed = new ImmutableSolidColorBrush(Color.FromArgb(56, 240, 180, 92));
+        private static readonly IBrush Stripe = new ImmutableSolidColorBrush(Color.FromArgb(13, 118, 137, 161));
     }
 }

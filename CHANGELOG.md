@@ -14,6 +14,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - При отказан сертификат програмата казва каква е причината.
 - Базите и таблиците в списъците вдясно имат същото меню с десен бутон като в дървото.
 - Програмата може да провери дали има нова версия и показва какво е новото. Проверката се изключва от настройките.
+- Таблицата с данни се превърта плавно и при голям прозорец с много колони или с дълги текстове.
 
 **English**
 
@@ -21,6 +22,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - When a certificate is refused, the program tells you why.
 - Databases and tables in the lists on the right have the same right-click menu as in the tree.
 - The program can check for a new version and shows what is new. The check can be turned off in the settings.
+- The data table scrolls smoothly in a large window with many columns or with long texts.
 
 ## 1.0.0 (2026-12-27)
 
