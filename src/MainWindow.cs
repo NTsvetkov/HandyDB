@@ -86,6 +86,19 @@ internal sealed record NavigationNode(string Label, DemoTable? Table = null, Nav
         }
     }
 
+    private bool connecting;
+
+    /// <summary>Програмата още се свързва и може да се откаже.</summary>
+    public bool Connecting
+    {
+        get => connecting;
+        set
+        {
+            connecting = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Connecting)));
+        }
+    }
+
     /// <summary>Оставя видими съвпаденията, пътя до тях и всичко под съвпаднала връзка или база.</summary>
     public bool Filter(string search, bool parentMatches = false)
     {
@@ -156,7 +169,7 @@ internal sealed partial class MainWindow : Window
         }
 
         var dialogOpen = false;
-        HashSet<Guid> connecting = [];
+        Dictionary<Guid, CancellationTokenSource> connecting = [];
         tree = new ListBox
         {
             ItemsSource = rows, Background = Brushes.Transparent,
@@ -207,7 +220,18 @@ internal sealed partial class MainWindow : Window
                 e.Handled = true;
                 _ = DisconnectAsync(node, browser, profile);
             }
+            else if (e.Key == Key.Escape && tree.SelectedItem is NavigationNode { Connecting: true, Profile: { } pending })
+            {
+                e.Handled = true;
+                StopConnecting(pending);
+            }
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
+        void StopConnecting(ConnectionProfile profile)
+        {
+            if (connecting.TryGetValue(profile.Id, out var stop))
+                stop.Cancel();
+        }
 
         async Task DisconnectAsync(NavigationNode node, SqlBrowser browser, ConnectionProfile profile)
         {
@@ -225,7 +249,7 @@ internal sealed partial class MainWindow : Window
                     tabs.SelectedIndex = 0;
                 // Избраният таб мести избора в дървото, затова връзката се избира накрая.
                 tree.SelectedItem = closed;
-                notice.Text = "";
+                notice.Text = Tr($"Връзката „{profile.Name}“ е прекъсната.");
             }
             finally
             {
@@ -304,23 +328,41 @@ internal sealed partial class MainWindow : Window
             var icon = Ui.Icon(Ui.Icons.Plug).Use(TextBlock.ForegroundProperty, active ? Ui.Ok : Ui.Muted);
             icon.Margin = new Thickness(0, 0, 6, 0);
             var row = new DockPanel { Background = Brushes.Transparent };
+            Button RowButton(string symbol, string tip)
+            {
+                var button = Ui.IconButton(symbol, tip, 12);
+                button.MinHeight = 20;
+                button.Padding = new Thickness(5, 0);
+                button.Margin = new Thickness(4, 0, 2, 0);
+                button.Focusable = false;
+                button.Use(ForegroundProperty, Ui.Muted);
+                // Двоен клик върху бутона не трябва да отваря връзката.
+                button.DoubleTapped += (_, e) => e.Handled = true;
+                DockPanel.SetDock(button, Dock.Right);
+                row.Children.Add(button);
+                return button;
+            }
             if (profiles.Any(item => item.Id == profile.Id))
             {
-                var change = Ui.IconButton(Ui.Icons.Edit, Tr("Редактирай връзката"), 12);
-                change.MinHeight = 20;
-                change.Padding = new Thickness(5, 0);
-                change.Margin = new Thickness(4, 0, 2, 0);
-                change.Focusable = false;
-                change.Use(ForegroundProperty, Ui.Muted);
+                var change = RowButton(Ui.Icons.Edit, Tr("Редактирай връзката"));
                 change.Click += async (_, _) => await ConnectAsync(profile, node, editing: true);
-                // Двоен клик върху бутона не трябва да отваря връзката.
-                change.DoubleTapped += (_, e) => e.Handled = true;
-                DockPanel.SetDock(change, Dock.Right);
-                row.Children.Add(change);
+            }
+            if (node.Browser is { } opened)
+                RowButton(Ui.Icons.Unplug, Tr("Прекъсни връзката · Esc")).Click += async (_, _) => await DisconnectAsync(node, opened, profile);
+            else
+            {
+                var stop = RowButton(Ui.Icons.Stop, Tr("Откажи свързването · Esc"));
+                stop.Click += (_, _) => StopConnecting(profile);
+                var progress = Ui.MutedText(Tr("свързване…"));
+                progress.Margin = new Thickness(6, 0, 0, 0);
+                DockPanel.SetDock(progress, Dock.Right);
+                row.Children.Add(progress);
+                foreach (var control in new Control[] { stop, progress })
+                    control.Bind(IsVisibleProperty, new Avalonia.Data.Binding(nameof(NavigationNode.Connecting)) { Source = node });
             }
             row.Children.Add(icon);
             row.Children.Add(label);
-            ToolTip.SetTip(row, profile.Name + (profile.Kind is DatabaseKind.Sqlite or DatabaseKind.Access or DatabaseKind.Firebird ? "\n" + profile.Database : "") + (active ? Tr("\nАктивна връзка · Esc я затваря") : Tr("\nДвоен клик или Enter за свързване")));
+            ToolTip.SetTip(row, profile.Name + (profile.Kind is DatabaseKind.Sqlite or DatabaseKind.Access or DatabaseKind.Firebird ? "\n" + profile.Database : "") + (active ? Tr("\nАктивна връзка") : Tr("\nДвоен клик или Enter за свързване")));
             if (profiles.Any(item => item.Id == profile.Id))
             {
                 var edit = new MenuItem { Header = Tr("Редактирай връзката") };
@@ -343,6 +385,15 @@ internal sealed partial class MainWindow : Window
                 var users = new MenuItem { Header = Tr("Потребители и права") };
                 users.Click += (_, _) => OpenUsers(connected);
                 row.ContextMenu!.Items.Insert(2, users);
+            }
+            if (node.Browser is { } current)
+            {
+                var disconnect = new MenuItem { Header = Tr("Прекъсни връзката"), InputGesture = new KeyGesture(Key.Escape) };
+                disconnect.Click += async (_, _) => await DisconnectAsync(node, current, profile);
+                row.ContextMenu ??= new ContextMenu();
+                row.ContextMenu.Items.Insert(0, disconnect);
+                if (row.ContextMenu.Items.Count > 1)
+                    row.ContextMenu.Items.Insert(1, new Separator());
             }
             return row;
         }
@@ -431,8 +482,11 @@ internal sealed partial class MainWindow : Window
         // Свързва със запомнената парола. Прозорецът се показва само когато трябва да се въведе парола.
         async Task ConnectDirectlyAsync(ConnectionProfile profile, NavigationNode node)
         {
-            if (dialogOpen || !connecting.Add(profile.Id))
+            if (dialogOpen || connecting.ContainsKey(profile.Id))
                 return;
+            using var stop = new CancellationTokenSource();
+            connecting.Add(profile.Id, stop);
+            node.Connecting = true;
             var passwordHint = Tr("Въведи паролата. Ако я запомниш, следващия път връзката се отваря направо.");
             SqlBrowser? browser = null;
             string? problem = null;
@@ -462,7 +516,20 @@ internal sealed partial class MainWindow : Window
                 browser = SqlBrowser.Create(profile, password ?? "");
                 try
                 {
-                    var found = await browser.DiscoverAsync();
+                    var discovery = browser.DiscoverAsync();
+                    NavigationNode found;
+                    try
+                    {
+                        // Не всеки драйвер спира веднага, затова отказът не го чака.
+                        found = await discovery.WaitAsync(stop.Token);
+                    }
+                    catch (OperationCanceledException) when (stop.IsCancellationRequested)
+                    {
+                        _ = AbandonAsync(browser, discovery);
+                        browser = null;
+                        notice.Text = Tr($"Свързването с „{profile.Name}“ е отказано.");
+                        return;
+                    }
                     // Междувременно връзката може да е редактирана или изтрита.
                     if (roots.Contains(node))
                     {
@@ -486,6 +553,7 @@ internal sealed partial class MainWindow : Window
             {
                 browser?.Disconnect();
                 connecting.Remove(profile.Id);
+                node.Connecting = false;
                 if (askPassword)
                     await ConnectAsync(profile, node, problem: problem);
             }
@@ -1799,32 +1867,22 @@ internal sealed partial class MainWindow : Window
             notice.Text = Tr($"„{running.Title}“ още не е завършило. Изчакай го или го прекъсни.");
             return false;
         }
-        foreach (var (table, tab) in liveTabs)
+        foreach (var tab in tabs.Items.OfType<TabItem>().ToArray())
         {
-            if (ReferenceEquals(table.Browser.Connection, browser) && tab.Content is SqlTableView view && !view.CanClose())
+            Func<Task<bool>>? close = tab.Content switch
             {
-                tabs.SelectedItem = tab;
+                SqlTableView view when liveTabs.Any(item => item.Value == tab && ReferenceEquals(item.Key.Browser.Connection, browser)) &&
+                    view.Editor is { } editor && (editor.IsSaving || editor.CountChanges() > 0) => editor.CloseAsync,
+                StructureView { HasChanges: true } view when ReferenceEquals(view.Table.Browser.Connection, browser) => view.CloseAsync,
+                RoutineView view when ReferenceEquals(view.Browser.Connection, browser) && (view.HasChanges || view.IsBusy) => view.CloseAsync,
+                IUsersView view when ReferenceEquals(view.Browser, browser) && (view.HasChanges || view.IsBusy) => view.CloseAsync,
+                _ => null
+            };
+            if (close is null)
+                continue;
+            tabs.SelectedItem = tab;
+            if (!await close())
                 return false;
-            }
-        }
-        if (tabs.Items.OfType<TabItem>().FirstOrDefault(tab => tab.Content is StructureView { HasChanges: true } structure &&
-            ReferenceEquals(structure.Table.Browser.Connection, browser)) is { } changed)
-        {
-            tabs.SelectedItem = changed;
-            ((StructureView)changed.Content!).WarnUnsaved();
-            return false;
-        }
-        if (tabs.Items.OfType<TabItem>().FirstOrDefault(tab => tab.Content is RoutineView view && ReferenceEquals(view.Browser.Connection, browser) && (view.HasChanges || view.IsBusy)) is { } edited)
-        {
-            tabs.SelectedItem = edited;
-            ((RoutineView)edited.Content!).WarnUnsaved();
-            return false;
-        }
-        if (UsersTab(browser) is { Content: IUsersView { HasChanges: true } or IUsersView { IsBusy: true } } users)
-        {
-            tabs.SelectedItem = users;
-            ((IUsersView)users.Content!).WarnUnsaved();
-            return false;
         }
         var queries = tabs.Items.OfType<TabItem>().Where(tab => tab.Content is SqlQueryView { HasUnsavedText: true } view && ReferenceEquals(view.Browser.Connection, browser)).ToArray();
         if (queries.Length == 0)
@@ -1833,6 +1891,21 @@ internal sealed partial class MainWindow : Window
         return await Ui.ConfirmAsync(this, Tr("Затваряне на връзката"), (queries.Any(tab => tab.Content is SqlQueryView { IsWriting: true })
             ? Tr($"В {TabNames(queries.Where(tab => tab.Content is SqlQueryView { IsWriting: true }).ToArray())} още се записва. Ако продължиш, записът се прекъсва.")
             : Tr($"SQL текстът в {TabNames(queries)} не е в историята и ще се изгуби.")) + Tr(" Да затворя ли връзката?"), Tr("Затвори"));
+    }
+
+    /// <summary>Прекъсва отказано свързване и прибира каквото е останало, след като драйверът спре.</summary>
+    private static async Task AbandonAsync(SqlBrowser browser, Task discovery)
+    {
+        browser.Disconnect();
+        try
+        {
+            await discovery;
+        }
+        catch (Exception)
+        {
+            // Потребителят вече се е отказал и причината не е важна.
+        }
+        browser.Disconnect();
     }
 
     private void CloseConnection(SqlBrowser browser)

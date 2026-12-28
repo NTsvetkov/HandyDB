@@ -654,7 +654,6 @@
   "Копие на избраните в .sql…": "Copy selected to .sql…",
   "Изтрий избраните…": "Delete selected…",
   "Редактирай връзката": "Edit connection",
-  "Активна връзка · Esc я затваря": "Active connection · Esc closes it",
   "Двоен клик или Enter за свързване": "Double-click or press Enter to connect",
   "Изтрий профила…": "Delete profile…",
   "Нова база…": "New database…",
@@ -2085,5 +2084,12 @@
   "Нов UUID": "New UUID",
   "Текуща дата": "Current date",
   "Текуща дата и час": "Current date and time",
-  "Незаписана промяна · „Запиши“ за целия избор, Esc за отмяна": "Unsaved change · “Save” for the whole selection, Esc to undo"
+  "Незаписана промяна · „Запиши“ за целия избор, Esc за отмяна": "Unsaved change · “Save” for the whole selection, Esc to undo",
+  "Прекъсни връзката · Esc": "Disconnect · Esc",
+  "Откажи свързването · Esc": "Cancel connecting · Esc",
+  "свързване…": "connecting…",
+  "Прекъсни връзката": "Disconnect",
+  "Връзката „{0}“ е прекъсната.": "Disconnected from “{0}”.",
+  "Свързването с „{0}“ е отказано.": "Connecting to “{0}” was cancelled.",
+  "Активна връзка": "Active connection"
 }

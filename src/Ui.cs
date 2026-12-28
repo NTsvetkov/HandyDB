@@ -83,6 +83,7 @@ internal static class Ui
         public const string Schema = "M 2.5,12.5 V 4 H 6.5 L 8,5.5 H 13.5 V 12.5 Z";
         public const string Table = "M 2.5,3 H 13.5 V 13 H 2.5 Z M 2.5,6.3 H 13.5 M 6.5,6.3 V 13";
         public const string Plug = "M 5.5,2 V 5 M 10.5,2 V 5 M 3.5,5 H 12.5 V 7.5 A 4.5,4.5 0 0 1 3.5,7.5 Z M 8,12 V 14.5";
+        public const string Unplug = "M 5.5,2 V 5 M 10.5,2 V 5 M 3.5,5 H 12.5 V 7.5 A 4.5,4.5 0 0 1 3.5,7.5 Z M 8,12 V 14.5 M 2,2.5 L 14,13.5";
         public const string Plus = "M 8,3 V 13 M 3,8 H 13";
         public const string Close = "M 4.5,4.5 L 11.5,11.5 M 11.5,4.5 L 4.5,11.5";
         public const string Previous = "M 10,4 L 6,8 L 10,12";

@@ -14,6 +14,8 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - Равноширок шрифт за данните, като избор в настройките.
 - Десен бутон върху избраните клетки ги копира като Markdown, CSV или `INSERT`.
 - Същото меню слага в клетките `NULL`, нов UUID или текущата дата и час.
+- Отворената връзка се затваря и с бутон до името ѝ или от менюто с десен бутон. Докато програмата се свързва, това се вижда и може да се откаже.
+- При прекъсване на връзка с незаписани промени програмата пита за всеки такъв таб, вместо само да откаже.
 
 **English**
 
@@ -21,6 +23,8 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - Fixed-width font for the data, as a choice in the settings.
 - Right-clicking the selected cells copies them as Markdown, CSV or `INSERT`.
 - The same menu puts `NULL`, a new UUID or the current date and time in the cells.
+- An open connection can also be closed with a button next to its name or from the right-click menu. While the program is connecting, you can see it and cancel.
+- When you close a connection with unsaved changes, the program asks about each such tab instead of just refusing.
 
 ## 1.1.0 (2026-12-28)
 

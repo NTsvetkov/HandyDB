@@ -54,6 +54,7 @@ internal sealed class TableEditor : UserControl, ISaves
     private readonly bool[] primary;
     private readonly bool readOnly;
     private bool saving;
+    public bool IsSaving => saving;
     private bool wholeColumns;
     private bool picking;
     private long liveOffset;
