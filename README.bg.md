@@ -47,7 +47,7 @@ Windows може да покаже предупреждение от SmartScreen
 **Debian 12 и 13 (amd64, с графична среда).** Изтегли `.deb` файла и в терминал от неговата папка изпълни командата с точното му име:
 
 ```bash
-sudo apt install ./handy-db_1.0.0_amd64.deb
+sudo apt install ./handy-db_1.1.0_amd64.deb
 ```
 
 Програмата е в менюто като **Handy DB**, а от терминал е `handy-db`. Маха се с `sudo apt remove handy-db`.
@@ -118,7 +118,7 @@ sudo apt install ./handy-db_1.0.0_amd64.deb
 
 ## Какво е пробвано
 
-Това е първа версия. Автоматичните тестове работят с MariaDB 11.4, MySQL 8.4, PostgreSQL 18, SQL Server 2022, Firebird 5.0 и 2.5 и с файлове на SQLite и Access.
+Автоматичните тестове работят с MariaDB 11.4, MySQL 8.4, PostgreSQL 18, SQL Server 2022, Firebird 5.0 и 2.5 и с файлове на SQLite и Access.
 
 **Още не е пробвано:**
 
