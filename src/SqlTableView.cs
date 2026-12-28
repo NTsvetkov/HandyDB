@@ -432,8 +432,12 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
                     columns.Select(table.Browser.Describe).ToArray(), []);
                 editor = new TableEditor(model,
                     editable ? SaveAsync : null,
-                    async column => { await LoadAsync(0, size, column,
-                        (sort == column || sort is null && columns[column].Primary) && !descending); },
+                    async column =>
+                    {
+                        // Нагоре, надолу и пак без подредба. Без нея редовете са по ключа, затова той започва направо от надолу.
+                        var sorted = sort == column || sort is null && columns[column].Primary;
+                        await LoadAsync(0, size, sorted && descending ? null : column, sorted && !descending);
+                    },
                     columns.Select(column => column.Primary).ToArray(), readOnly: !editable, hostStatus: status,
                     deleteLive: editable ? DeleteAsync : null, pageLive: MovePageAsync);
                 editorButtons = editor.Buttons.Children.ToArray();

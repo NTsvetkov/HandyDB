@@ -192,7 +192,7 @@ internal sealed class TableEditor : UserControl, ISaves
             };
             ToolTip.SetTip(button, readOnly && sortLive is null
                 ? Tr("Щракване: избор на колона · Shift+щракване: диапазон")
-                : Tr("Щракване: сортиране · Ctrl/Shift+щракване: избор на колони"));
+                : Tr("Щракване: сортиране нагоре, надолу или без · Ctrl/Shift+щракване: избор на колони"));
             button.AddHandler(PointerPressedEvent, (_, e) =>
             {
                 if (saving || pageRows.Count == 0 || !e.GetCurrentPoint(button).Properties.IsLeftButtonPressed ||
@@ -220,8 +220,8 @@ internal sealed class TableEditor : UserControl, ISaves
                     return;
                 }
 
-                descending = sortColumn == column && !descending;
-                sortColumn = column;
+                // Без подредба примерните редове са по първата колона.
+                (sortColumn, descending) = sortColumn != column ? (column, false) : descending ? (0, false) : (column, true);
                 LoadPage(0);
             };
             button.Use(BorderBrushProperty, Ui.Line);

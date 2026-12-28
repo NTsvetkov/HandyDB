@@ -6,6 +6,16 @@
 The text under each version is also used for its description in [Releases](https://github.com/NTsvetkov/HandyDB/releases). Handy DB shows it when there is a newer version,
 so the `**Български**` and `**English**` lines must stay exactly as they are.
 
+## Неиздадено / Unreleased
+
+**Български**
+
+- Щракване върху заглавие подрежда нагоре, после надолу, а третото маха подредбата.
+
+**English**
+
+- Clicking a column header sorts up, then down, and the third click removes the sorting.
+
 ## 1.1.0 (2026-12-28)
 
 **Български**

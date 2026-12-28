@@ -1788,7 +1788,6 @@
   "Задай NULL": "Set NULL",
   "Delete при избрани клетки": "Delete with cells selected",
   "Щракване: избор на колона · Shift+щракване: диапазон": "Click: select column · Shift+click: range",
-  "Щракване: сортиране · Ctrl/Shift+щракване: избор на колони": "Click: sort · Ctrl/Shift+click: select columns",
   "Примерни данни": "Sample data",
   "Изборът е копиран.": "The selection was copied.",
   "Копирането не успя:": "Copying failed:",
@@ -2073,5 +2072,6 @@
   "При пускане, най-много веднъж на ден, пита GitHub коя е последната версия. Не изпраща данни за теб или за връзките ти и не сваля нищо.": "On start, at most once a day, asks GitHub for the latest version. It sends nothing about you or your connections and downloads nothing.",
   "Провери сега": "Check now",
   "Ползваш последната версия, {0}.": "You are using the latest version, {0}.",
-  "Проверката не успя. Виж дали има интернет и опитай пак по-късно.": "The check failed. See if there is an internet connection and try again later."
+  "Проверката не успя. Виж дали има интернет и опитай пак по-късно.": "The check failed. See if there is an internet connection and try again later.",
+  "Щракване: сортиране нагоре, надолу или без · Ctrl/Shift+щракване: избор на колони": "Click: sort up, down or not at all · Ctrl/Shift+click: select columns"
 }
