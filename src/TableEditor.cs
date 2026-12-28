@@ -58,6 +58,9 @@ internal sealed class TableEditor : UserControl, ISaves
     private bool picking;
     private long liveOffset;
 
+    /// <summary>Прави INSERT от редовете. Втората стойност са пропуснатите колони. Null, когато редовете нямат своя таблица.</summary>
+    public Func<IReadOnlyList<DemoRow>, (string Text, string[] Skipped)>? Inserts { get; init; }
+
     public TableEditor(DemoTable table, Func<DemoRow[], Task<bool>>? saveLive = null,
         Func<int, Task>? sortLive = null, bool[]? primary = null, bool readOnly = false,
         TextBlock? hostStatus = null, Func<DemoRow[], Task<bool>>? deleteLive = null,
@@ -140,6 +143,16 @@ internal sealed class TableEditor : UserControl, ISaves
             ViewOf(e.Container)?.DropOverlay();
         };
         grid.AddHandler(KeyDownEvent, OnGridKey, RoutingStrategies.Tunnel);
+        // Менюто не бива да наследи шрифта на данните.
+        var menu = grid.ContextMenu = new ContextMenu { FontFamily = FontFamily.Default };
+        menu.Opening += (_, e) =>
+        {
+            menu.Items.Clear();
+            e.Cancel = saving || picking || editing is not null || pageRows.Count == 0;
+            if (!e.Cancel)
+                foreach (var item in MenuItems())
+                    menu.Items.Add(item);
+        };
         AttachedToVisualTree += (_, _) => AppSettings.DecimalSignChanged += OnDecimalSignChanged;
         DetachedFromVisualTree += (_, _) => StopDragging();
         DetachedFromVisualTree += (_, _) => AppSettings.DecimalSignChanged -= OnDecimalSignChanged;
@@ -164,7 +177,7 @@ internal sealed class TableEditor : UserControl, ISaves
             AddButton(Tr("Задай NULL"), null, () => { SetNull(); return Task.CompletedTask; }, tip: Tr("Delete при избрани клетки"));
         }
         if (!readOnly || sortLive is not null)
-            AddButton(Tr("Копирай"), Ui.Icons.Copy, CopySelection, tip: "Ctrl+C");
+            AddButton(Tr("Копирай"), Ui.Icons.Copy, CopySelection, tip: Tr("Ctrl+C · Markdown, CSV и INSERT са в менюто с десен бутон"));
         if (!hosted)
             Buttons.Children.Add(reject);
 
@@ -321,29 +334,70 @@ internal sealed class TableEditor : UserControl, ISaves
     private bool CanEdit(Cell cell) => !readOnly && !table.Columns[cell.Column].Generated &&
         (!primary[cell.Column] || pageRows[cell.Row].IsNew);
 
+    private DemoRow[] SelectedRows => [.. pageRows.Skip(Math.Min(anchor.Row, current.Row)).Take(Math.Abs(anchor.Row - current.Row) + 1)];
+
+    private int[] SelectedColumns => wholeRows ? [.. Enumerable.Range(0, table.Columns.Length)]
+        : [.. Enumerable.Range(Math.Min(anchor.Column, current.Column), Math.Abs(anchor.Column - current.Column) + 1)];
+
+    /// <summary>Менюто с десен бутон върху избраните клетки.</summary>
+    private IEnumerable<Control> MenuItems()
+    {
+        var copy = new MenuItem { Header = Tr("Копирай"), InputGesture = new KeyGesture(Key.C, KeyModifiers.Control) };
+        copy.Click += async (_, _) => await CopySelection();
+        yield return copy;
+        yield return CopyItem(Tr("Копирай като Markdown"), () => (CopyAs.Markdown(Chosen(), Cells()), []));
+        yield return CopyItem(Tr("Копирай като CSV"), () => (CopyAs.Csv(Chosen(), Cells(), CsvExport.Delimiter), []));
+        if (Inserts is { } inserts)
+            yield return CopyItem(Tr("Копирай редовете като INSERT"), () => inserts(SelectedRows));
+
+        Column[] Chosen() => [.. SelectedColumns.Select(column => table.Columns[column])];
+        IEnumerable<string?[]> Cells() => SelectedRows.Select(row => SelectedColumns.Select(row.Value).ToArray());
+
+        MenuItem CopyItem(string label, Func<(string Text, string[] Skipped)> make)
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += async (_, _) =>
+            {
+                try
+                {
+                    var (text, skipped) = make();
+                    await CopyAsync(text, skipped.Length == 0 ? "" : Tr($" Без колоните {string.Join(", ", skipped)}: сървърът ги попълва сам или стойностите им не могат да се запишат оттук."));
+                }
+                catch (Exception error) when (error is InvalidOperationException or FormatException or OverflowException)
+                {
+                    Report(Tr("Копирането не успя: ") + error.Message);
+                }
+            };
+            return item;
+        }
+    }
+
     public async Task CopySelection()
     {
-        if (saving || pageRows.Count == 0 || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        if (saving || pageRows.Count == 0)
             return;
         AcceptCell();
-        var rows = Enumerable.Range(Math.Min(anchor.Row, current.Row), Math.Abs(anchor.Row - current.Row) + 1);
-        var columns = wholeRows ? Enumerable.Range(0, table.Columns.Length) :
-            Enumerable.Range(Math.Min(anchor.Column, current.Column), Math.Abs(anchor.Column - current.Column) + 1);
-        var text = string.Join(Environment.NewLine, rows.Select(row =>
-            string.Join("\t", columns.Select(column => Tsv(Shown(pageRows[row], column))))));
+        var columns = SelectedColumns;
+        await CopyAsync(string.Join(Environment.NewLine, SelectedRows.Select(row => string.Join("\t", columns.Select(column => Tsv(Shown(row, column)))))));
+
+        static string Tsv(string? value) => value is null ? "NULL" :
+            value.IndexOfAny(['\t', '\r', '\n', '"']) >= 0 ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
+    }
+
+    private async Task CopyAsync(string text, string note = "")
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+            return;
         try
         {
             await clipboard.SetTextAsync(text);
             FocusGrid();
-            Report(Tr("Изборът е копиран."));
+            Report(Tr("Изборът е копиран.") + note);
         }
         catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException)
         {
             Report(Tr("Копирането не успя: ") + error.Message);
         }
-
-        static string Tsv(string? value) => value is null ? "NULL" :
-            value.IndexOfAny(['\t', '\r', '\n', '"']) >= 0 ? "\"" + value.Replace("\"", "\"\"") + "\"" : value;
     }
 
     public bool CanClose()
@@ -1232,9 +1286,22 @@ internal sealed class TableEditor : UserControl, ISaves
         private void OnPressed(object? sender, PointerPressedEventArgs e)
         {
             if (owner.saving || (e.Source as Visual)?.FindAncestorOfType<TextBox>(includeSelf: true) is not null ||
-                Index < 0 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+                Index < 0)
                 return;
             var column = ColumnAt(e.GetPosition(this).X);
+            var button = e.GetCurrentPoint(this).Properties;
+            if (button.IsRightButtonPressed)
+            {
+                // Менюто е за избраното. Клетка извън него става нов избор.
+                owner.AcceptCell();
+                owner.FocusGrid();
+                if (column < 0 ? !owner.wholeRows || !Between(Index, owner.anchor.Row, owner.current.Row) : !owner.Includes(new Cell(Index, column)))
+                    owner.Select(new Cell(Index, Math.Max(0, column)), rows: column < 0, scroll: false);
+                e.Handled = true;
+                return;
+            }
+            if (!button.IsLeftButtonPressed)
+                return;
             owner.AcceptCell();
             owner.FocusGrid();
             owner.dragging = true;

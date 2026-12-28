@@ -439,7 +439,10 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
                         await LoadAsync(0, size, sorted && descending ? null : column, sorted && !descending);
                     },
                     columns.Select(column => column.Primary).ToArray(), readOnly: !editable, hostStatus: status,
-                    deleteLive: editable ? DeleteAsync : null, pageLive: MovePageAsync);
+                    deleteLive: editable ? DeleteAsync : null, pageLive: MovePageAsync)
+                {
+                    Inserts = rows => CopyAs.Inserts(table, columns, rows, shortened: !editable)
+                };
                 editorButtons = editor.Buttons.Children.ToArray();
                 editor.Buttons.Children.Clear();
                 tools.Children.InsertRange(0, editorButtons);

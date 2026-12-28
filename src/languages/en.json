@@ -2075,5 +2075,11 @@
   "Проверката не успя. Виж дали има интернет и опитай пак по-късно.": "The check failed. See if there is an internet connection and try again later.",
   "Щракване: сортиране нагоре, надолу или без · Ctrl/Shift+щракване: избор на колони": "Click: sort up, down or not at all · Ctrl/Shift+click: select columns",
   "Равноширок шрифт за данните": "Fixed-width font for the data",
-  "Знаците в таблиците са с еднаква ширина и стойностите се сравняват по-лесно.": "Characters in the tables have the same width, so values are easier to compare."
+  "Знаците в таблиците са с еднаква ширина и стойностите се сравняват по-лесно.": "Characters in the tables have the same width, so values are easier to compare.",
+  "Ctrl+C · Markdown, CSV и INSERT са в менюто с десен бутон": "Ctrl+C · Markdown, CSV and INSERT are in the right-click menu",
+  "Копирай като Markdown": "Copy as Markdown",
+  "Копирай като CSV": "Copy as CSV",
+  "Копирай редовете като INSERT": "Copy the rows as INSERT",
+  "Без колоните {0}: сървърът ги попълва сам или стойностите им не могат да се запишат оттук.": "Without the columns {0}: the server fills them in itself, or their values cannot be written from here.",
+  "В {0} има дълъг текст, който тук е съкратен. Разреши записа за връзката, за да се прочете целият.": "{0} has a long text that is shortened here. Allow writing for the connection to read all of it."
 }

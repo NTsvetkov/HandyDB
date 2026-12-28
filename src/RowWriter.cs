@@ -11,13 +11,16 @@ internal sealed partial record SqlStatement(string Text, IReadOnlyDictionary<str
     /// <summary>В SQL Server низ без N отпред губи кирилицата, ако базата е с друга кодировка.</summary>
     public bool UnicodePrefix { get; init; }
 
-    // Само за показване. Изпълнява се параметризираният текст.
-    public string Render() => ParameterName().Replace(Text, match =>
-        Parameters.TryGetValue(match.Value, out var value) ? Literal(value) : match.Value) + ";";
+    // Само за показване и копиране. Изпълнява се параметризираният текст.
+    /// <param name="anyMode">Обратната черта се изписва така, че да значи същото и при NO_BACKSLASH_ESCAPES, както е в SQL таба.</param>
+    public string Render(bool anyMode = false) => ParameterName().Replace(Text, match =>
+        Parameters.TryGetValue(match.Value, out var value) ? Literal(value, anyMode) : match.Value) + ";";
 
-    private string Literal(object? value) => value switch
+    private string Literal(object? value, bool anyMode) => value switch
     {
         null => "NULL",
+        string text when anyMode && BackslashEscapes && text.Contains('\\') =>
+            $"CONCAT({string.Join(", CHAR(92 USING utf8mb4), ", text.Split('\\').Select(part => $"'{part.Replace("'", "''")}'"))})",
         string text => (UnicodePrefix ? "N'" : "'") + (BackslashEscapes ? text.Replace("\\", "\\\\") : text).Replace("'", "''") + "'",
         _ => Convert.ToString(value, CultureInfo.InvariantCulture)!
     };
