@@ -3,11 +3,17 @@ namespace HandyDb;
 internal sealed partial class SqlServerBrowser
 {
     // Индексите 0 и 1 са самите данни: таблица без подредба или клъстерният ѝ индекс.
-    private const string Pages = """
+    // Колонният индекс държи новите и изтритите си редове в отделни дялове. Преди SQL Server 2016 те не се виждат в такъв списък.
+    private async Task<string> PagesAsync(CancellationToken token)
+    {
+        const string columns = "SELECT index_id, hobt_id, partition_id FROM sys.";
+        var inner = (await ReadAsync("SELECT OBJECT_ID('sys.internal_partitions')", reader => !reader.IsDBNull(0), token)).Single();
+        return $"""
         (SELECT SUM(CASE WHEN p.index_id < 2 THEN a.total_pages ELSE 0 END) * 8192 AS data, SUM(CASE WHEN p.index_id < 2 THEN 0 ELSE a.total_pages END) * 8192 AS indexes
-        FROM sys.partitions p JOIN sys.allocation_units a ON a.container_id = CASE WHEN a.type IN (1, 3) THEN p.hobt_id ELSE p.partition_id END
-        WHERE p.object_id = o.object_id)
+        FROM ({columns}partitions WHERE object_id = o.object_id{(inner ? $" UNION ALL {columns}internal_partitions WHERE object_id = o.object_id" : "")}) p
+        JOIN sys.allocation_units a ON a.container_id = CASE WHEN a.type IN (1, 3) THEN p.hobt_id ELSE p.partition_id END)
         """;
+    }
 
     private const string DatabaseCollation = "CONVERT(nvarchar(128), DATABASEPROPERTYEX(DB_NAME(), 'Collation'))";
 
@@ -55,7 +61,7 @@ internal sealed partial class SqlServerBrowser
                 COUNT(CASE WHEN o.type IN ('P', 'PC', 'FN', 'IF', 'TF', 'FS', 'FT') THEN 1 END), SUM(CASE WHEN o.type = 'U' THEN r.rows END), SUM(z.data), SUM(z.indexes)
             FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id
             OUTER APPLY (SELECT SUM(p.rows) AS rows FROM sys.partitions p WHERE p.object_id = o.object_id AND p.index_id < 2) r
-            OUTER APPLY {Pages} z
+            OUTER APPLY {await PagesAsync(cancellationToken)} z
             WHERE o.is_ms_shipped = 0 AND (@schema = '' OR s.name = @schema)
             """, reader =>
             {
@@ -82,7 +88,7 @@ internal sealed partial class SqlServerBrowser
                 z.data, z.indexes, r.compression, o.create_date, o.modify_date
             FROM {OneTable}
             OUTER APPLY (SELECT SUM(p.rows) AS rows, MAX(p.data_compression_desc) AS compression FROM sys.partitions p WHERE p.object_id = o.object_id AND p.index_id < 2) r
-            OUTER APPLY {Pages} z
+            OUTER APPLY {await PagesAsync(cancellationToken)} z
             """, reader =>
             {
                 AddCollation(lines, InfoText(reader, 2), InfoText(reader, 3));
