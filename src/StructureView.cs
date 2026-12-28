@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Avalonia.VisualTree;
 
 namespace HandyDb;
 
@@ -225,12 +226,20 @@ internal sealed partial class StructureView : UserControl, ISaves
                 e.Handled = true;
                 Step(redo, undo);
             }
+            else if (OnCellKey(e.Key, e.KeyModifiers))
+                e.Handled = true;
             else if (e.Key == Key.Escape && e.KeyModifiers == KeyModifiers.None)
                 e.Handled = CancelField();
-            else if (e.Key is Key.Up or Key.Down or Key.Enter && e.KeyModifiers == KeyModifiers.None)
-                e.Handled = Navigate(e.Key);
         }, RoutingStrategies.Tunnel);
-        AddHandler(GotFocusEvent, (_, e) => OnFieldFocused(e.Source), RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(GotFocusEvent, (_, e) =>
+        {
+            // Списъкът на клетката и връщането от него са част от същата редакция.
+            if (e.Source is not Visual visual || visual == editing || !this.IsVisualAncestorOf(visual))
+                return;
+            OnFieldFocused(visual);
+            OnCellFocused(visual);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        InstallCells();
         AttachedToVisualTree += async (_, _) =>
         {
             if (structure is null && !loading)

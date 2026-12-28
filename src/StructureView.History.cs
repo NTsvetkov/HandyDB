@@ -138,17 +138,15 @@ internal sealed partial class StructureView
         Focus();
     }
 
-    /// <summary>Esc връща полето, както е било при влизането. Ако не е променяно, излиза от него.</summary>
-    private bool CancelField()
+    /// <summary>Esc връща полето, както е било при влизането, и излиза от него.</summary>
+    /// <param name="stay">Фокусът остава в клетката.</param>
+    private bool CancelField(bool stay = false)
     {
         if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is not TextBox box || box == sqlText)
             return false;
         var picker = box.FindAncestorOfType<AutoCompleteBox>();
-        var open = picker?.IsDropDownOpen == true;
-        var changed = entered is { } start && start.Box == box && box.Text != start.Text;
-        if (changed)
+        if (entered is { } start && start.Box == box && box.Text != start.Text)
         {
-            start = entered!.Value;
             if (picker is not null)
                 picker.Text = start.Text;
             else
@@ -157,13 +155,8 @@ internal sealed partial class StructureView
         if (picker is not null)
             picker.IsDropDownOpen = false;
         // Новата стойност се обработва след това събитие, затова фокусът излиза накрая.
-        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-        {
-            if (changed || open)
-                box.SelectAll();
-            else
-                Focus();
-        });
+        if (!stay)
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => Focus());
         return true;
     }
 
