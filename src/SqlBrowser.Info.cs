@@ -31,6 +31,9 @@ internal abstract partial class SqlBrowser
     /// <param name="schema">Null е цялата база, когато в нея има схеми.</param>
     public abstract Task<InfoLines> InfoAsync(string? schema, CancellationToken cancellationToken);
 
+    /// <summary>Информация за самата връзка. Когато тя е към една база, това е информацията за базата.</summary>
+    public virtual Task<InfoLines> ServerInfoAsync(CancellationToken cancellationToken) => InfoAsync((string?)null, cancellationToken);
+
     /// <summary>Това, което е различно при всеки вид база.</summary>
     protected abstract Task<TableInfo> ReadInfoAsync(SqlTable table, CancellationToken cancellationToken);
 

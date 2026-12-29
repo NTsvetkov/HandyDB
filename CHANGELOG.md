@@ -11,7 +11,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 **Български**
 
 - Размерът на всяка таблица се вижда вдясно от името ѝ в дървото, заедно с индексите. SQLite, Access и Firebird не го дават за отделна таблица.
-- Един клик върху таблица показва структурата ѝ в един общ таб, който се сменя със следващата. Двоен клик върху таба го задържа, а двоен клик върху таблицата отваря данните ѝ както досега. Изключва се от настройките.
+- Колона вдясно с информация за избраното в дървото: връзка, база, схема, таблица или изглед. Един клик я показва, а двоен клик отваря данните както досега. От нея с бутон се отварят и данните, структурата или кодът. Скрива се с бутона „i“ горе и помни ширината си.
 - Ограниченията `CHECK`, например `c = a + b`, са в отделен раздел на структурата. Досега бяха под индексите и лесно се пропускаха.
 - Наличните външни ключове са разделени по колони: име, колони, таблица и какво става при изтриване и промяна.
 - Бутонът **Заявки** показва всички заявки, които минават в сесията, с времето и грешките им. Списъкът е само в паметта, а в заявка с парола текстовете са скрити.
@@ -23,7 +23,7 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 **English**
 
 - The size of each table, including its indexes, is shown to the right of its name in the tree. SQLite, Access and Firebird do not report it per table.
-- Clicking a table shows its structure in one shared tab that changes with the next table. Double-click the tab to keep it; double-clicking the table still opens its data. You can turn this off in the settings.
+- A column on the right with information about what is selected in the tree: a connection, database, schema, table or view. One click shows it, and a double-click opens the data as before. Buttons in it open the data, the structure or the code. The “i” button at the top hides it, and it remembers its width.
 - `CHECK` constraints such as `c = a + b` have their own section in the structure. They used to be below the indexes and were easy to miss.
 - Existing foreign keys are split into columns: name, columns, table, and what happens on delete and update.
 - The **Queries** button shows all queries sent during the session, with their time and errors. The list is kept in memory only, and text values are hidden in queries with a password.

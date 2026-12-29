@@ -30,7 +30,7 @@ internal sealed partial class MainWindow
                 foreach (var kind in place.Browser.RoutineKinds)
                     items.Add(NewItem(place, kind));
                 items.Add(InfoItem(place.Browser is PostgresBrowser or SqlServerBrowser ? Tr("Информация за схемата") : Tr("Информация за базата"),
-                    () => new InfoWindow(place.Browser, place.Name, place.Browser.Dialect.IsSqlite ? place.Browser.Title(place.Name) : place.Name)));
+                    () => new InfoWindow(InfoTarget.Of(place))));
             }
             if (node.SqlSchema is { Browser: MySqlBrowser owner } database)
             {
@@ -115,7 +115,7 @@ internal sealed partial class MainWindow
                 items.Add(structure);
             }
             if (node.LiveTable is { } described)
-                items.Add(InfoItem(node.Routine is null ? Tr("Информация за таблицата") : Tr("Информация за изгледа"), () => new InfoWindow(described)));
+                items.Add(InfoItem(node.Routine is null ? Tr("Информация за таблицата") : Tr("Информация за изгледа"), () => new InfoWindow(InfoTarget.Of(described, node.Routine is not null))));
             if (node.LiveTable is { Browser: MySqlBrowser } live && node.Routine is null)
             {
                 var engine = new MenuItem { Header = Tr("Смени типа (MyISAM / InnoDB)…"), IsEnabled = live.Browser.AllowWrites };
@@ -140,7 +140,7 @@ internal sealed partial class MainWindow
             var query = new MenuItem { Header = Tr("Нов SQL таб") };
             query.Click += (_, _) => OpenQuery(new SqlSchema(server, server.QuerySchema("public")));
             items.Add(query);
-            items.Add(InfoItem(Tr("Информация за базата"), () => new InfoWindow(server, null, node.Label)));
+            items.Add(InfoItem(Tr("Информация за базата"), () => new InfoWindow(new InfoTarget(node.Label, server.Connection.Name, Ui.Icons.Database, server))));
         }
         if (node.Database is SqlServerBrowser sqlServer)
             foreach (var item in new Control[] {

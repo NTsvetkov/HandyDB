@@ -149,7 +149,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
         info.Click += (_, _) =>
         {
             if (TopLevel.GetTopLevel(this) is Window owner)
-                new InfoWindow(table).Show(owner);
+                new InfoWindow(InfoTarget.Of(table)).Show(owner);
         };
         tools.Children.Add(info);
         ShowContext();

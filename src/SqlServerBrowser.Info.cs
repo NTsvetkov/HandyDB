@@ -23,6 +23,18 @@ internal sealed partial class SqlServerBrowser
         lines.Add(Tr("Колация"), collation);
     }
 
+    public override async Task<InfoLines> ServerInfoAsync(CancellationToken cancellationToken)
+    {
+        InfoLines lines = [];
+        await ReadAsync("SELECT CONVERT(nvarchar(128), SERVERPROPERTY('ProductVersion')), CONVERT(nvarchar(128), SERVERPROPERTY('Edition')), CONVERT(nvarchar(128), SERVERPROPERTY('Collation'))", reader =>
+        {
+            lines.Add(Tr("Сървър"), $"SQL Server {InfoText(reader, 0)}, {InfoText(reader, 1)}");
+            lines.Add(Tr("Колация"), InfoText(reader, 2));
+            return 0;
+        }, cancellationToken);
+        return lines;
+    }
+
     public override async Task<InfoLines> InfoAsync(string? schema, CancellationToken cancellationToken)
     {
         InfoLines lines = [];

@@ -4,6 +4,24 @@ internal sealed partial class PostgresBrowser
 {
     private const string OwnSchemas = "n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'";
 
+    public override async Task<InfoLines> ServerInfoAsync(CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+        await using var connection = await OpenAsync(null, linked.Token);
+        InfoLines lines = [];
+        lines.Add(Tr("Сървър"), "PostgreSQL " + connection.ServerVersion);
+        await ReadAsync(connection, """
+            SELECT (SELECT count(*) FROM pg_stat_activity WHERE datname IS NOT NULL), (SELECT s.ssl FROM pg_stat_ssl s WHERE s.pid = pg_backend_pid()), pg_postmaster_start_time()
+            """, reader =>
+            {
+                lines.Add(Tr("Сесии"), InfoNumber(reader, 0));
+                lines.Add("SSL", !reader.IsDBNull(1) && reader.GetBoolean(1) ? Tr("да") : Tr("не"));
+                lines.Add(Tr("Работи от"), InfoMoment(reader, 2));
+                return 0;
+            }, linked.Token);
+        return lines;
+    }
+
     public override async Task<InfoLines> InfoAsync(string? schema, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
