@@ -341,6 +341,14 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
     public override Task<SqlQueryResult> QueryAsync(string schema, string sql, CancellationToken cancellationToken) =>
         RunQueryAsync(sql, ReadQueryAsync, cancellationToken);
 
+    public override async Task<SqlTable?> SourceAsync(string schema, SqlName? owner, SqlName table, Func<string, Task<IReadOnlyList<SqlTableInfo>>> tables)
+    {
+        // Без схема сървърът търси в тази на потребителя и после в dbo, а не в схемата на таба.
+        var found = await ReadAsync("SELECT OBJECT_SCHEMA_NAME(OBJECT_ID(@name)), OBJECT_NAME(OBJECT_ID(@name))", reader => (Schema: InfoText(reader, 0), Name: InfoText(reader, 1)),
+            lifetime.Token, parameters: ("@name", (owner is null ? "" : Quote(owner.Text) + ".") + Quote(table.Text)));
+        return found is [{ Schema: { } place, Name: { } name }] && (await tables(place)).Any(item => item.Name == name) ? new(this, place, name) : null;
+    }
+
     public override Task<long> ExportAsync(string schema, string sql, char delimiter, string path, IProgress<long> progress,
         CancellationToken cancellationToken) =>
         RunQueryAsync(sql, (command, token) => WriteCsvAsync(command, delimiter, path, progress, token), cancellationToken);

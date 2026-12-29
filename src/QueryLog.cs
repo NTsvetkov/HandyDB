@@ -173,7 +173,7 @@ internal static partial class QueryLog
         // При SQLite и Firebird базата е самата връзка.
         var database = dialect.IsSqlite || dialect.IsFirebird ? "" : connection?.Database ?? "";
         var entry = new LoggedQuery(name, database, Safe(sql, dialect),
-            Service().IsMatch(sql.Length > TextLimit ? sql[..TextLimit] : sql) && Typed?.Contains(sql.Trim(), StringComparison.Ordinal) != true, Sensitive().IsMatch(sql));
+            Service().IsMatch(sql.Length > TextLimit ? sql[..TextLimit] : sql) && Typed?.Contains(sql.Trim(), StringComparison.Ordinal) != true, Sensitive().IsMatch(sql) || dialect.IsSqlServer && SqlScript.PasswordCall().IsMatch(sql));
         entry.Start();
         lock (Gate)
         {
@@ -224,6 +224,9 @@ internal static partial class QueryLog
     /// <summary>Текстът за показване. При съмнение за парола всички низове, коментари и двоични стойности стават •••.</summary>
     public static string Safe(string sql, SqlDialect dialect)
     {
+        // Тук и дума без кавички може да е парола, затова остава само името.
+        if (dialect.IsSqlServer && SqlScript.PasswordCall().Match(sql) is { Success: true } call)
+            return sql[..call.Index].Length > TextLimit ? "•••" : Safe(sql[..call.Index], dialect) + " " + call.Value + " •••";
         var secret = Sensitive().IsMatch(sql);
         // Отрязан низ остава незатворен и се скрива до края.
         var cut = sql.Length > TextLimit;

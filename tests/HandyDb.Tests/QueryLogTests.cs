@@ -16,6 +16,10 @@ public sealed class QueryLogTests
     {
         Assert.DoesNotContain("тайна", QueryLog.Safe("CREATE USER 'a'@'%' IDENTIFIED BY \"тайна\"", SqlDialect.MySql));
         Assert.DoesNotContain("0x1234", QueryLog.Safe("CREATE LOGIN a WITH PASSWORD = 0x1234 HASHED", SqlDialect.SqlServer));
+        Assert.Equal("EXEC sys. sp_setapprole •••", QueryLog.Safe("EXEC sys.sp_setapprole 'роля', 'тайна'", SqlDialect.SqlServer));
+        Assert.DoesNotContain("тайна", QueryLog.Safe("SELECT * FROM OPENROWSET('MSOLEDBSQL', 'сървър';'аз';'тайна', 'SELECT 1')", SqlDialect.SqlServer));
+        Assert.True(SqlScript.HasPassword("EXEC [sp_setapprole] роля, тайна", SqlDialect.SqlServer));
+        Assert.False(SqlScript.HasPassword("SELECT * FROM OPENROWSET(BULK 'a.csv', SINGLE_CLOB) t", SqlDialect.SqlServer));
         // Низът е по-дълъг от записваното и остава незатворен.
         Assert.DoesNotContain("aaa", QueryLog.Safe($"CREATE ROLE a PASSWORD '{new string('a', 30_000)}'", SqlDialect.Postgres));
     }

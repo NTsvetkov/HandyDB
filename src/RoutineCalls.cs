@@ -73,7 +73,7 @@ internal abstract partial class SqlBrowser
                 if (rows.Count == QueryRowLimit)
                     truncated = true;
                 else
-                    rows.Add(await ReadValuesAsync(reader, columns.Length, token));
+                    rows.Add(await ReadValuesAsync(reader, columns.Length, _ => { }, token));
             results.Add(new SqlQueryResult(columns, [.. rows], truncated, numeric));
         } while (await reader.NextResultAsync(token));
         return reader.RecordsAffected;

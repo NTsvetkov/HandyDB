@@ -39,7 +39,7 @@ internal sealed class QueryEdit
         if (result.Rows.Length == 0)
             throw new InvalidOperationException(Tr("В резултата няма редове за промяна."));
 
-        var table = await FindAsync(browser, schema, source, tables) ??
+        var table = await browser.SourceAsync(schema, source.Schema, source.Table, tables) ??
             throw new InvalidOperationException(Tr($"Таблицата {source.Table.Text} не е намерена и резултатът е само за преглед."));
         var columns = await browser.ColumnsAsync(table);
         var access = await browser.WriteAccessAsync(table, columns);
@@ -53,6 +53,11 @@ internal sealed class QueryEdit
         if (keys.Any(key => !places.Contains(key)))
             throw new InvalidOperationException(Tr($"За да се намери редът, в заявката трябва да е и ключът: {string.Join(", ", keys.Select(key => columns[key].Name))}. Добави го и я изпълни пак."));
 
+        // По съкратена или закръглена стойност може да се намери друг ред.
+        if (keys.Any(key => browser is MySqlBrowser && columns[key].Type == "float" ||
+                Enumerable.Range(0, result.Rows.Length).Any(row => result.Partial?.Contains((row, Array.IndexOf(places, key))) == true)))
+            throw new InvalidOperationException(Tr("Ключът не се вижда целият в резултата и редът не може да се посочи еднозначно. Промени го в таба на самата таблица."));
+
         var found = await ReadAsync(table, columns, keys, [.. result.Rows.Select(row => keys.Select(key => row[Array.IndexOf(places, key)]).ToArray())]);
         var edit = new QueryEdit
         {
@@ -65,17 +70,6 @@ internal sealed class QueryEdit
         for (var row = 0; row < result.Rows.Length; row++)
             edit.Rows[row] = edit.Show(found[row], result.Rows[row]);
         return edit;
-    }
-
-    private static async Task<SqlTable?> FindAsync(SqlBrowser browser, string schema, QuerySource source, Func<string, Task<IReadOnlyList<SqlTableInfo>>> tables)
-    {
-        // Без схема PostgreSQL търси и в public, а SQL Server и в dbo.
-        string[] places = source.Schema is { } named ? named.Find(browser.Databases, browser.Dialect) is { } known ? [known] : []
-            : browser.Dialect.IsPostgres ? [schema, "public"] : browser.Dialect.IsSqlServer ? [schema, "dbo"] : [schema];
-        foreach (var place in places.Distinct())
-            if (source.Table.Find((await tables(place)).Select(table => table.Name), browser.Dialect) is { } name)
-                return new(browser, place, name);
-        return null;
     }
 
     /// <summary>Коя колона на таблицата стои зад всяка от резултата.</summary>
@@ -113,8 +107,10 @@ internal sealed class QueryEdit
         {
             var filter = new SqlFilterGroup(true, [.. part.SelectMany(row => row.Select((value, index) =>
                 new SqlFilter(keys[index], FilterOperator.Equal, value ?? throw Changed())))]) { KeyParts = keys.Length };
-            foreach (var row in (await table.Browser.PageAsync(table, columns, null, false, part.Length, 0, filter, fullValues: true)).Rows)
-                found[Key(keys.Select(key => row[key]))] = row;
+            var page = await table.Browser.PageAsync(table, columns, null, false, part.Length, 0, filter, fullValues: true);
+            // Два ключа може да се изписват еднакво, например 7 и '7' в колона без тип при SQLite.
+            if (page.HasNext || page.Rows.Any(row => !found.TryAdd(Key(keys.Select(key => row[key])), row)))
+                throw new InvalidOperationException(Tr("Няколко реда в таблицата имат ключ, който се изписва еднакво, затова резултатът е само за преглед."));
         }
         // Повторен ключ значи, че заявката връща един ред няколко пъти.
         if (wanted.Select(Key).Distinct().Count() != wanted.Length)

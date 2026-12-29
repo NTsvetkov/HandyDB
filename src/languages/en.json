@@ -2302,5 +2302,10 @@
   "Време": "Time",
   "Заявка": "Query",
   "{0:N0} дни": "{0:N0} days",
-  "Процеси: {0:N0}": "Processes: {0:N0}"
+  "Процеси: {0:N0}": "Processes: {0:N0}",
+  "Други таблици наследяват {0} и не е ясно от коя е всеки ред. Направи заявката към самата таблица наследник или промени реда в нейния таб.": "Other tables inherit from {0} and it is not clear which one each row comes from. Query the child table itself, or change the row in its own tab.",
+  "Ключът не се вижда целият в резултата и редът не може да се посочи еднозначно. Промени го в таба на самата таблица.": "The result does not show the whole key, so the row cannot be identified. Change it in the table's own tab.",
+  "Няколко реда в таблицата имат ключ, който се изписва еднакво, затова резултатът е само за преглед.": "Several rows in the table have keys that look the same, so the result is read-only.",
+  "потребителят няма право за глобалните": "the user has no permission for the global ones",
+  "Това е системна таблица на сървъра и резултатът е само за преглед.": "This is a system table of the server, so the result is read-only."
 }

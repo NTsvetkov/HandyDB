@@ -74,9 +74,9 @@ internal sealed partial class PostgresBrowser
     public override async Task<List<ServerProcess>> ProcessesAsync(CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
-        // Служебните процеси на сървъра нямат база.
+        // Служебните процеси на сървъра нямат база. Порт -1 е връзка през локален сокет, а без право за чуждите връзки и той е скрит.
         return await ReadAsync("""
-            SELECT pid, usename::text, COALESCE(host(client_addr), 'local'), application_name, datname::text, concat_ws(' · ', state, wait_event),
+            SELECT pid, usename::text, CASE WHEN client_port = -1 THEN 'local' ELSE host(client_addr) END, application_name, datname::text, concat_ws(' · ', state, wait_event),
                 floor(extract(epoch FROM clock_timestamp() - CASE WHEN state = 'active' THEN query_start ELSE state_change END))::bigint, query
             FROM pg_stat_activity WHERE datname IS NOT NULL
             """, reader => new ServerProcess(InfoNumber(reader, 0) ?? 0, InfoText(reader, 1) ?? "", InfoText(reader, 2) ?? "", InfoText(reader, 3) ?? "",
@@ -88,20 +88,34 @@ internal sealed partial class SqlServerBrowser
 {
     public override bool HasProcesses => true;
 
-    public override Task<List<ServerVariable>> VariablesAsync(CancellationToken cancellationToken) => ReadAsync("""
-        SELECT name, CONVERT(nvarchar(200), value_in_use), CAST(NULL AS nvarchar(200)), CONVERT(nvarchar(400), description) FROM sys.configurations
-        UNION ALL
-        SELECT v.name, NULL, v.value, N'' FROM sys.dm_exec_sessions s CROSS APPLY (VALUES
-            (N'LANGUAGE', CONVERT(nvarchar(200), s.language)), (N'DATEFORMAT', CONVERT(nvarchar(200), s.date_format)), (N'DATEFIRST', CONVERT(nvarchar(200), s.date_first)),
-            (N'QUOTED_IDENTIFIER', CONVERT(nvarchar(200), s.quoted_identifier)), (N'ARITHABORT', CONVERT(nvarchar(200), s.arithabort)),
-            (N'ANSI_NULL_DFLT_ON', CONVERT(nvarchar(200), s.ansi_null_dflt_on)), (N'ANSI_WARNINGS', CONVERT(nvarchar(200), s.ansi_warnings)),
-            (N'ANSI_PADDING', CONVERT(nvarchar(200), s.ansi_padding)), (N'ANSI_NULLS', CONVERT(nvarchar(200), s.ansi_nulls)),
-            (N'CONCAT_NULL_YIELDS_NULL', CONVERT(nvarchar(200), s.concat_null_yields_null)), (N'TEXTSIZE', CONVERT(nvarchar(200), s.text_size)),
-            (N'LOCK_TIMEOUT', CONVERT(nvarchar(200), s.lock_timeout)), (N'DEADLOCK_PRIORITY', CONVERT(nvarchar(200), s.deadlock_priority)),
-            (N'TRANSACTION ISOLATION LEVEL', CASE s.transaction_isolation_level WHEN 1 THEN N'READ UNCOMMITTED' WHEN 2 THEN N'READ COMMITTED'
-                WHEN 3 THEN N'REPEATABLE READ' WHEN 4 THEN N'SERIALIZABLE' WHEN 5 THEN N'SNAPSHOT' END)) v(name, value)
-        WHERE s.session_id = @@SPID
-        """, reader => new ServerVariable(reader.GetString(0), InfoText(reader, 1), InfoText(reader, 2), InfoText(reader, 3) ?? ""), cancellationToken);
+    public override async Task<List<ServerVariable>> VariablesAsync(CancellationToken cancellationToken)
+    {
+        var session = await ReadAsync("""
+            SELECT v.name, v.value FROM sys.dm_exec_sessions s CROSS APPLY (VALUES
+                (N'LANGUAGE', CONVERT(nvarchar(200), s.language)), (N'DATEFORMAT', CONVERT(nvarchar(200), s.date_format)), (N'DATEFIRST', CONVERT(nvarchar(200), s.date_first)),
+                (N'QUOTED_IDENTIFIER', CONVERT(nvarchar(200), s.quoted_identifier)), (N'ARITHABORT', CONVERT(nvarchar(200), s.arithabort)),
+                (N'ANSI_NULL_DFLT_ON', CONVERT(nvarchar(200), s.ansi_null_dflt_on)), (N'ANSI_WARNINGS', CONVERT(nvarchar(200), s.ansi_warnings)),
+                (N'ANSI_PADDING', CONVERT(nvarchar(200), s.ansi_padding)), (N'ANSI_NULLS', CONVERT(nvarchar(200), s.ansi_nulls)),
+                (N'CONCAT_NULL_YIELDS_NULL', CONVERT(nvarchar(200), s.concat_null_yields_null)), (N'TEXTSIZE', CONVERT(nvarchar(200), s.text_size)),
+                (N'LOCK_TIMEOUT', CONVERT(nvarchar(200), s.lock_timeout)), (N'DEADLOCK_PRIORITY', CONVERT(nvarchar(200), s.deadlock_priority)),
+                (N'TRANSACTION ISOLATION LEVEL', CASE s.transaction_isolation_level WHEN 1 THEN N'READ UNCOMMITTED' WHEN 2 THEN N'READ COMMITTED'
+                    WHEN 3 THEN N'REPEATABLE READ' WHEN 4 THEN N'SERIALIZABLE' WHEN 5 THEN N'SNAPSHOT' END)) v(name, value)
+            WHERE s.session_id = @@SPID
+            """, reader => new ServerVariable(reader.GetString(0), null, InfoText(reader, 1) ?? ""), cancellationToken);
+        try
+        {
+            return [.. await ReadAsync("SELECT name, CONVERT(nvarchar(200), value_in_use), CONVERT(nvarchar(400), description) FROM sys.configurations",
+                reader => new ServerVariable(reader.GetString(0), InfoText(reader, 1) ?? "", null, InfoText(reader, 2) ?? ""), cancellationToken), .. session];
+        }
+        catch (SqlException error) when (IsDenied(error))
+        {
+            // От SQL Server 2022 настройките на сървъра искат право, а тези на собствената сесия не.
+            return session;
+        }
+    }
+
+    // Съобщението за липсващо право може да не е първото.
+    private static bool IsDenied(SqlException error) => error.Errors.Cast<SqlError>().Any(item => item.Number is 229 or 262 or 297 or 300 or 371);
 
     public override async Task<List<ServerProcess>> ProcessesAsync(CancellationToken cancellationToken)
     {
@@ -118,7 +132,7 @@ internal sealed partial class SqlServerBrowser
                 OUTER APPLY sys.dm_exec_sql_text(c.most_recent_sql_handle) t
                 """);
         }
-        catch (SqlException error) when (error.Number is 297 or 300 or 262)
+        catch (SqlException error) when (IsDenied(error))
         {
             // Без VIEW SERVER STATE се виждат само собствените сесии и без заявките.
             return await Read("NULL", "");

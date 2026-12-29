@@ -498,6 +498,8 @@ internal partial class SqliteBrowser : SqlBrowser
         };
     }
 
+    protected override bool IsBinaryValue(DbDataReader reader, int index) => raw.sqlite3_column_type(((SqliteDataReader)reader).Handle!, index) == raw.SQLITE_BLOB;
+
     protected override string? Cell(DbDataReader reader, int index)
     {
         var text = Text(reader, index);
