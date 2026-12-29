@@ -61,6 +61,9 @@ internal sealed partial class StructureView : UserControl, ISaves
         VerticalContentAlignment = VerticalAlignment.Top
     };
     private readonly TabControl editorArea;
+    private readonly ContentControl infoPlace = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+    private readonly TabItem infoTab;
+    private InfoView? info;
 
     private TableStructure? structure;
     private ColumnRow? selected;
@@ -182,6 +185,9 @@ internal sealed partial class StructureView : UserControl, ISaves
         sections.Items.Add(Ui.Tab(Tr("Индекси"), IndexSection(), result: true));
         sections.Items.Add(Ui.Tab(Tr("Външни ключове"), ForeignSection(), result: true));
         sections.Items.Add(Ui.Tab(checkHeader, CheckSection(), result: true));
+        infoTab = Ui.Tab(Tr("Информация"), infoPlace, result: true);
+        infoTab.IsVisible = !IsNew;
+        sections.Items.Add(infoTab);
         var options = Ui.Tab(Tr("Настройки"), settings, result: true);
         options.IsVisible = Rules.HasTableOptions || Rules.HasComments;
         sections.Items.Add(options);
@@ -189,8 +195,10 @@ internal sealed partial class StructureView : UserControl, ISaves
         editorArea = sections;
         sections.SelectionChanged += (_, e) =>
         {
-            if (ReferenceEquals(e.Source, sections))
-                UpdateControls();
+            if (!ReferenceEquals(e.Source, sections))
+                return;
+            UpdateControls();
+            ShowInfo();
         };
 
         var toolbar = Ui.Toolbar(Ui.Tools(save, stop, add, insert, remove, primary, up, down, reload), Ui.Context($"{table.Browser.Name} / {(table.Browser.Dialect.IsSqlite ? table.Browser.Title(table.Schema) : table.Schema)}", Ui.WriteChip(table.Browser)));
@@ -245,14 +253,48 @@ internal sealed partial class StructureView : UserControl, ISaves
         {
             if (structure is null && !loading)
                 await LoadAsync();
+            else
+                ShowInfo();
         };
+        DetachedFromVisualTree += (_, _) => ForgetInfo();
         UpdateControls();
+    }
+
+    /// <summary>Информацията се чете чак когато разделът ѝ се вижда.</summary>
+    private void ShowInfo()
+    {
+        if (editorArea.SelectedItem != infoTab || info is not null || loading || structure is null)
+            return;
+        info = new InfoView(InfoTarget.Of(Table));
+        info.Status.Margin = new Thickness(0, 0, 12, 0);
+        var bottom = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+        DockPanel.SetDock(info.Copy, Dock.Right);
+        bottom.Children.AddRange([info.Copy, info.Status]);
+        DockPanel.SetDock(bottom, Dock.Bottom);
+        infoPlace.Content = new DockPanel { Margin = new Thickness(14, 12), Children = { bottom, info } };
+        _ = info.LoadAsync();
+    }
+
+    private void ForgetInfo()
+    {
+        info?.Stop();
+        info = null;
     }
 
     public void WarnUnsaved() => status.Text = IsNew ? Tr("Новата таблица още не е създадена. Създай я или затвори таба.") : Tr("Има неизпълнени промени в структурата. Запиши ги или ги отмени.");
 
     /// <summary>Таблицата се променя в момента.</summary>
     public bool IsBusy => running is not null;
+
+    /// <summary>Отваря същия раздел като в предишната структура и взема прочетените от нея списъци за избор, ако е от същата схема.</summary>
+    public void Follow(StructureView other)
+    {
+        editorArea.SelectedIndex = other.editorArea.SelectedIndex;
+        if (!ReferenceEquals(other.Browser, Browser) || other.Table.Schema != Table.Schema || other.collation.ItemsSource is not string[] { Length: > 0 } read)
+            return;
+        collation.ItemsSource = columnCollation.ItemsSource = read;
+        tableNames = other.tableNames;
+    }
 
     public async Task<bool> CloseAsync()
     {
@@ -302,6 +344,8 @@ internal sealed partial class StructureView : UserControl, ISaves
         {
             loading = false;
             UpdateControls();
+            ForgetInfo();
+            ShowInfo();
         }
         return false;
     }

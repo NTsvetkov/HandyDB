@@ -19,7 +19,7 @@ namespace HandyDb;
 
 internal sealed record AppSettings(bool LightTheme = false, bool CompactRows = false,
     DecimalSign DecimalSign = DecimalSign.System, bool PreviewSql = false, string? Language = null, int FontPercent = Zoom.Normal, bool KeepHistory = true, bool CheckUpdates = true, bool MonoData = false, bool CollectChanges = false,
-    bool RowForm = false, bool InfoPanel = true, double SideWidth = 320, bool QueryPanel = false, double QueryPanelHeight = 220, bool HideServiceQueries = false)
+    bool RowForm = false, bool ClickStructure = true, bool InfoPanel = false, double SideWidth = 320, bool QueryPanel = false, double QueryPanelHeight = 220, bool HideServiceQueries = false)
 {
     private static readonly string PathToSettings = AppFolder.File("settings.json");
 

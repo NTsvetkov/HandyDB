@@ -11,8 +11,10 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 **Български**
 
 - Размерът на всяка таблица се вижда вдясно от името ѝ в дървото, заедно с индексите. SQLite, Access и Firebird не го дават за отделна таблица.
-- Колона вдясно с информация за избраното в дървото: връзка, база, схема, таблица или изглед. Един клик я показва, а двоен клик отваря данните както досега. От нея с бутон се отварят и данните, структурата или кодът. Скрива се с бутона „i“ горе и помни ширината си.
+- Един клик върху таблица показва структурата ѝ в общ таб с наклонено име, който се сменя със следващата таблица. Двоен клик върху таба го задържа, а двоен клик върху таблицата отваря данните както досега. В структурата има и раздел „Информация“.
+- В настройките „Клик върху таблица“ може да се смени на „Информация“: тогава един клик показва колона вдясно с информация за връзката, базата, схемата или таблицата. От нея с бутон се отварят и данните, структурата или кодът. Скрива се с бутона „i“ горе и помни ширината си.
 - Формата за един ред е втори раздел в същата колона, до „Информация“. F6 и бутонът **Форма** я отварят както досега, а изборът вече важи и за резултатите от SQL. Клик в дървото показва информацията, а връщането в таблицата показва пак формата.
+- В таба на връзката има раздели **Променливи** (глобалната стойност и тази за сесията) и **Процеси** (кой е свързан, откъде, с коя база и какво изпълнява). Важи за MySQL, MariaDB, PostgreSQL и SQL Server.
 - Ограниченията `CHECK`, например `c = a + b`, са в отделен раздел на структурата. Досега бяха под индексите и лесно се пропускаха.
 - Наличните външни ключове са разделени по колони: име, колони, таблица и какво става при изтриване и промяна.
 - Бутонът **Заявки** показва всички заявки, които минават в сесията, с времето и грешките им. Списъкът е само в паметта, а в заявка с парола текстовете са скрити.
@@ -24,8 +26,10 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 **English**
 
 - The size of each table, including its indexes, is shown to the right of its name in the tree. SQLite, Access and Firebird do not report it per table.
-- A column on the right with information about what is selected in the tree: a connection, database, schema, table or view. One click shows it, and a double-click opens the data as before. Buttons in it open the data, the structure or the code. The “i” button at the top hides it, and it remembers its width.
+- One click on a table shows its structure in a shared tab with an italic name, which changes with the next table. Double-click the tab to keep it; a double-click on the table opens the data as before. The structure also has an “Information” section.
+- “Clicking a table” in the settings can be switched to “Information”: one click then shows a column on the right with information about the connection, database, schema or table. Buttons in it open the data, the structure or the code. The “i” button at the top hides it, and it remembers its width.
 - The form for one row is a second section in the same column, next to “Information”. F6 and the **Form** button open it as before, and it is now remembered for SQL results too. A click in the tree shows the information, and going back to the table shows the form again.
+- The tab of a connection has **Variables** (the global value and the one for the session) and **Processes** (who is connected, from where, to which database and what they are running). For MySQL, MariaDB, PostgreSQL and SQL Server.
 - `CHECK` constraints such as `c = a + b` have their own section in the structure. They used to be below the indexes and were easy to miss.
 - Existing foreign keys are split into columns: name, columns, table, and what happens on delete and update.
 - The **Queries** button shows all queries sent during the session, with their time and errors. The list is kept in memory only, and text values are hidden in queries with a password.
