@@ -12,9 +12,10 @@ internal enum DatabaseKind { MySql, PostgreSql, Sqlite, SqlServer, Firebird, Acc
 /// <param name="AllowUnencrypted">Firebird: към друг компютър се допуска и връзка без шифроване.</param>
 /// <param name="AnyCertificateName">MySQL и PostgreSQL: името в сертификата не се проверява.</param>
 /// <param name="CaFile">MySQL и PostgreSQL: файл с издателя на сертификата. Празно е според системата.</param>
+/// <param name="WithoutSsl">MySQL и PostgreSQL: връзката изобщо не се шифрова.</param>
 internal sealed record ConnectionProfile(Guid Id, string Name, string Host, uint Port, string User,
     bool AllowWrites = false, DatabaseKind Kind = DatabaseKind.MySql, string Database = "", bool TrustCertificate = false, string Charset = "", bool AllowUnencrypted = false,
-    bool AnyCertificateName = false, string CaFile = "")
+    bool AnyCertificateName = false, string CaFile = "", bool WithoutSsl = false)
 {
     /// <summary>Файлът няма парола, а без потребител в SQL Server се влиза с профила в Windows.</summary>
     [JsonIgnore]

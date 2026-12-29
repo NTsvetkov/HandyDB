@@ -28,7 +28,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
         connectionString = new NpgsqlConnectionStringBuilder
         {
             Host = host, Port = (int)port, Username = user, Password = password, Database = this.database,
-            SslMode = certificate.Unchecked(host) ? SslMode.Prefer : certificate.Trust ? SslMode.Require : certificate.AnyName ? SslMode.VerifyCA : SslMode.VerifyFull,
+            SslMode = certificate.Off ? SslMode.Disable : certificate.Unchecked(host) ? SslMode.Prefer : certificate.Trust ? SslMode.Require : certificate.AnyName ? SslMode.VerifyCA : SslMode.VerifyFull,
             RootCertificate = certificate.HasCa ? certificate.CaFile : null, GssEncryptionMode = GssEncryptionMode.Disable,
             Timeout = 5, CommandTimeout = 15, ApplicationName = "Handy DB",
             // Казва кой ключ се повтаря. Съобщението се вижда само в програмата.

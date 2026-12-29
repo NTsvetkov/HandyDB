@@ -14,13 +14,14 @@ namespace HandyDb;
 /// <param name="Trust">Сертификатът се приема без проверка. Другите две настройки тогава не важат.</param>
 /// <param name="AnyName">Проверява се издателят, но не и името на сървъра.</param>
 /// <param name="CaFile">PEM файл с издателите, на които се вярва вместо на познатите на системата. С него се проверява и сървър на този компютър, например през тунел.</param>
-internal sealed record ServerCertificate(bool Trust = false, bool AnyName = false, string CaFile = "")
+/// <param name="Off">Връзка без SSL. Останалите настройки тогава не важат.</param>
+internal sealed record ServerCertificate(bool Trust = false, bool AnyName = false, string CaFile = "", bool Off = false)
 {
     public static readonly ServerCertificate Default = new();
 
-    public static ServerCertificate Of(ConnectionProfile profile) => new(profile.TrustCertificate, profile.AnyCertificateName, profile.CaFile);
+    public static ServerCertificate Of(ConnectionProfile profile) => new(profile.TrustCertificate, profile.AnyCertificateName, profile.CaFile, profile.WithoutSsl);
 
-    public bool HasCa => !Trust && CaFile.Length > 0;
+    public bool HasCa => !Off && !Trust && CaFile.Length > 0;
 
     /// <summary>Без изричен избор сървърът на този компютър не се проверява.</summary>
     public bool Unchecked(string host) => !HasCa && IsLocal(host);
@@ -66,6 +67,8 @@ internal sealed record ServerCertificate(bool Trust = false, bool AnyName = fals
         if (profile.Kind == DatabaseKind.SqlServer ? SqlServerBrowser.IsLocal(profile.Host)
             : profile.Kind is not (DatabaseKind.MySql or DatabaseKind.PostgreSql) || certificate.Unchecked(profile.Host))
             return Tr("Връзката работи.");
+        if (certificate.Off)
+            return Tr("Връзката работи, но без SSL. Паролата и данните минават по мрежата открито.");
         return certificate.Trust ? Tr("Връзката работи. Шифрована е, но сертификатът на сървъра не е проверен.")
             : certificate.AnyName ? Tr("Връзката работи. Шифрована е и издателят на сертификата е проверен, но не и името.")
             : Tr("Връзката работи. Шифрована е и сървърът е проверен.");
@@ -76,5 +79,14 @@ internal sealed record ServerCertificate(bool Trust = false, bool AnyName = fals
         error is MySqlConnector.MySqlException or Npgsql.NpgsqlException && error.InnerException is AuthenticationException
             ? Tr($"Сертификатът на сървъра не е приет. Издателят му не е познат, изтекъл е или е за друго име, а не за „{host}“. " +
                 $"В настройките на връзката избери CA файла на сървъра. Ако само името е друго, отметни „Не проверявай името в сертификата“. ({error.InnerException.Message})")
+            : WithoutSupport(error) ? Tr("Сървърът не поддържа SSL, а към друг компютър се минава само с него. Паролата не е изпратена. Ако мрежата е позната, отметни „Връзка без SSL“ в настройките на връзката.")
             : error.Message;
+
+    // Драйверите нямат свой код за този отговор на сървъра.
+    private static bool WithoutSupport(Exception error) => error switch
+    {
+        Npgsql.NpgsqlException => error.Message.Contains("No SSL enabled connection", StringComparison.OrdinalIgnoreCase),
+        MySqlConnector.MySqlException => error.Message.Contains("does not support SSL", StringComparison.OrdinalIgnoreCase),
+        _ => false
+    };
 }
