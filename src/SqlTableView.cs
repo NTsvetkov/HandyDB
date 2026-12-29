@@ -149,7 +149,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
         info.Click += (_, _) =>
         {
             if (TopLevel.GetTopLevel(this) is Window owner)
-                new InfoWindow(table).Show(owner);
+                new InfoWindow(InfoTarget.Of(table)).Show(owner);
         };
         tools.Children.Add(info);
         ShowContext();
@@ -408,7 +408,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
 
         busy = true;
         // Таблицата е изключена, докато зарежда, и губи фокуса.
-        var focused = editor?.IsKeyboardFocusWithin == true;
+        var focused = editor?.HasFocus == true;
         UpdateControls();
         if (focused)
             late.Request();

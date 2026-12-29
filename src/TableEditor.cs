@@ -206,10 +206,10 @@ internal sealed partial class TableEditor : UserControl, ISaves
         }
         if (!readOnly || sortLive is not null)
             AddButton(Tr("Копирай"), Ui.Icons.Copy, CopySelection, tip: Tr("Ctrl+C · Markdown, CSV и INSERT са в менюто с десен бутон"));
-        if (RemembersForm)
+        if (HasFormButton)
         {
             formToggle.Content = Ui.Text(Tr("Форма"));
-            ToolTip.SetTip(formToggle, Tr("Показва избрания ред отстрани, с всички полета едно под друго · F6"));
+            ToolTip.SetTip(formToggle, Tr("Показва избрания ред в колоната вдясно, с всички полета едно под друго · F6"));
             formToggle.Click += (_, _) => ShowForm(formToggle.IsChecked == true);
             Buttons.Children.Add(formToggle);
         }
@@ -333,8 +333,6 @@ internal sealed partial class TableEditor : UserControl, ISaves
         body.Children.Add(new DockPanel { Children = { header, grid } });
         layout.Children.Add(body);
         Content = layout;
-        if (RemembersForm && AppSettings.Current.RowForm)
-            ShowForm(true, remember: false);
         if (saveLive is null && !readOnly)
         {
             LoadPage(0);

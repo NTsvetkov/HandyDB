@@ -49,6 +49,26 @@ internal sealed partial class MySqlBrowser
     // Името на колацията започва с кодировката: utf8mb4_general_ci.
     private static string? CharsetOf(string? collation) => collation?.Split('_')[0];
 
+    public override async Task<InfoLines> ServerInfoAsync(CancellationToken cancellationToken)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);
+        await using var connection = Connect();
+        await connection.OpenAsync(linked.Token);
+        InfoLines lines = [];
+        lines.Add(Tr("Сървър"), ServerText(connection.ServerVersion));
+        var status = (await ReadInfoAsync(connection, "SHOW STATUS WHERE Variable_name IN ('Threads_connected', 'Ssl_cipher')", "", null,
+            reader => (Name: reader.GetString(0), Value: InfoText(reader, 1) ?? ""), linked.Token)).ToDictionary(item => item.Name, item => item.Value, StringComparer.OrdinalIgnoreCase);
+        lines.Add(Tr("Сесии"), status.GetValueOrDefault("Threads_connected"));
+        lines.Add("SSL", status.GetValueOrDefault("Ssl_cipher") is { Length: > 0 } ? Tr("да") : Tr("не"));
+        foreach (var (charset, collation) in await ReadInfoAsync(connection, "SELECT @@character_set_server, @@collation_server", "", null,
+                     reader => (InfoText(reader, 0), InfoText(reader, 1)), linked.Token))
+        {
+            lines.Add(Tr("Кодировка"), charset);
+            lines.Add(Tr("Колация"), collation);
+        }
+        return lines;
+    }
+
     public override async Task<InfoLines> InfoAsync(string? schema, CancellationToken cancellationToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancellationToken);

@@ -45,6 +45,8 @@ internal abstract class ObjectListView<T> : UserControl, IObjectList, ISearches 
     protected WrapPanel Tools { get; }
     protected IReadOnlyList<T> All { get; set; } = [];
     protected IReadOnlyList<T> Shown => shown;
+    /// <summary>Търсенето гледа всички колони, а не само името.</summary>
+    protected virtual bool SearchesAll => false;
 
     public void Find()
     {
@@ -105,7 +107,7 @@ internal abstract class ObjectListView<T> : UserControl, IObjectList, ISearches 
             Grid.SetColumn(button, index);
             return button;
         }).ToArray();
-        var header = new Grid { ColumnDefinitions = Widths(), Height = 26, Margin = new Thickness(10, 0) };
+        var header = new Grid { ColumnDefinitions = Widths(), ColumnSpacing = 10, Height = 26, Margin = new Thickness(10, 0) };
         header.Children.AddRange(headers);
         var headerBorder = new Border { Child = header, BorderThickness = new Thickness(0, 0, 0, 1) }.Use(Border.BorderBrushProperty, Ui.Line);
 
@@ -132,6 +134,8 @@ internal abstract class ObjectListView<T> : UserControl, IObjectList, ISearches 
     /// <summary>Чете списъка на части и обновява All. Извиква Show, когато има какво да се види по-рано.</summary>
     protected abstract Task ReadAsync(CancellationToken token);
     protected abstract string Describe(T[] selected);
+    /// <summary>Подсказка за реда. Празна, когато всичко се вижда в колоните.</summary>
+    protected virtual string Tip(T item) => "";
     protected abstract void Open(T item);
 
     /// <summary>Бутон след „Обнови“, който работи само при разрешен запис.</summary>
@@ -225,7 +229,7 @@ internal abstract class ObjectListView<T> : UserControl, IObjectList, ISearches 
         for (var index = 0; index < headers.Length; index++)
             headers[index].Content = columns[index].Title + (index != sort ? "" : descending ? " ↓" : " ↑");
         var text = search.Text?.Trim() ?? "";
-        var found = All.Where(item => columns[0].Text(item).Contains(text, StringComparison.CurrentCultureIgnoreCase));
+        var found = All.Where(item => (SearchesAll ? columns : columns.Take(1)).Any(column => column.Text(item).Contains(text, StringComparison.CurrentCultureIgnoreCase)));
         var order = columns[sort].Order;
         var ordered = (descending ? found.OrderByDescending(order) : found.OrderBy(order)).ThenBy(columns[0].Text).ToArray();
         // Изборът се пази по име, защото след обновяване редовете са нови.
@@ -259,7 +263,7 @@ internal abstract class ObjectListView<T> : UserControl, IObjectList, ISearches 
 
     private Grid Row(T item)
     {
-        var row = new Grid { ColumnDefinitions = Widths(), Background = Brushes.Transparent };
+        var row = new Grid { ColumnDefinitions = Widths(), ColumnSpacing = 10, Background = Brushes.Transparent };
         for (var index = 0; index < columns.Length; index++)
         {
             var text = Ui.Text(columns[index].Text(item));
@@ -278,6 +282,8 @@ internal abstract class ObjectListView<T> : UserControl, IObjectList, ISearches 
             Grid.SetColumn(cell, index);
             row.Children.Add(cell);
         }
+        if (Tip(item) is { Length: > 0 } tip)
+            ToolTip.SetTip(row, tip);
         return row;
     }
 }
