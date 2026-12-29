@@ -60,7 +60,7 @@ internal abstract partial class SqlBrowser
     /// <summary>Чете всички резултати докрай, защото процедурата работи, докато се четат. Показват се първите редове от всеки.</summary>
     protected async Task<int> ReadResultsAsync(DbCommand command, List<SqlQueryResult> results, CancellationToken token)
     {
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         do
         {
             if (reader.FieldCount == 0)

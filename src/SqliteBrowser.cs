@@ -228,7 +228,7 @@ internal partial class SqliteBrowser : SqlBrowser
         {
             await using var command = connection.CreateCommand();
             command.CommandText = $"SELECT count(*) FROM {Target(table)} AS t" + Where(command, columns, filters);
-            return (long)(await command.ExecuteScalarAsync(token))!;
+            return (long)(await command.LoggedAsync(run => run.ExecuteScalarAsync(token)))!;
         }, cancellationToken);
 
     public override Task<long?> EstimateAsync(SqlTable table, CancellationToken cancellationToken) => Task.FromResult<long?>(null);
@@ -312,13 +312,13 @@ internal partial class SqliteBrowser : SqlBrowser
                 Finds = async statement =>
                 {
                     await using var command = Command(statement, "");
-                    return await command.ExecuteScalarAsync(token) is not null;
+                    return await command.LoggedAsync(run => run.ExecuteScalarAsync(token)) is not null;
                 },
                 Run = async sql =>
                 {
                     await using var command = connection.CreateCommand();
                     command.CommandText = sql;
-                    await command.ExecuteNonQueryAsync(token);
+                    await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 },
                 DependsOnOthers = error => error is SqliteException { SqliteExtendedErrorCode: raw.SQLITE_CONSTRAINT_FOREIGNKEY or raw.SQLITE_CONSTRAINT_UNIQUE or
                     raw.SQLITE_CONSTRAINT_PRIMARYKEY or raw.SQLITE_CONSTRAINT_ROWID } ||
@@ -357,7 +357,7 @@ internal partial class SqliteBrowser : SqlBrowser
             async Task<List<object[]>> KeysAsync(SqlStatement statement)
             {
                 await using var command = Command(statement, $" RETURNING {string.Join(", ", key)}");
-                await using var reader = await command.ExecuteReaderAsync(token);
+                await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
                 List<object[]> found = [];
                 while (await reader.ReadAsync(token))
                     found.Add(Enumerable.Range(0, key.Length).Select(reader.GetValue).ToArray());
@@ -421,7 +421,7 @@ internal partial class SqliteBrowser : SqlBrowser
             // При запис пътят е адрес, за да може към него да се закачи друг файл само за четене.
             DataSource = write || AccessCache.InMemory(path) ? Address(path) : path, Mode = write ? SqliteOpenMode.ReadWrite : SqliteOpenMode.ReadOnly, Pooling = false,
             DefaultTimeout = WaitSeconds, ForeignKeys = ChecksKeys
-        }.ConnectionString);
+        }.ConnectionString).Named(Name);
         try
         {
             connection.Open();
@@ -447,7 +447,7 @@ internal partial class SqliteBrowser : SqlBrowser
         foreach (var (name, value) in parameters)
             command.Parameters.AddWithValue(name, value);
         List<T> rows = [];
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         while (await reader.ReadAsync(token))
             rows.Add(read(reader));
         return rows;

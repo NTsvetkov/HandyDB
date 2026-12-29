@@ -117,7 +117,7 @@ internal sealed partial class FirebirdBrowser
                 try
                 {
                     await using var command = Command(connection, transaction, statement.Sql);
-                    await command.ExecuteNonQueryAsync(token);
+                    await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 }
                 catch (FbException error) when (!token.IsCancellationRequested)
                 {

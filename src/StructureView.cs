@@ -181,6 +181,7 @@ internal sealed partial class StructureView : UserControl, ISaves
         sections.Items.Add(Ui.Tab(Tr("Колони"), columns, result: true));
         sections.Items.Add(Ui.Tab(Tr("Индекси"), IndexSection(), result: true));
         sections.Items.Add(Ui.Tab(Tr("Външни ключове"), ForeignSection(), result: true));
+        sections.Items.Add(Ui.Tab(checkHeader, CheckSection(), result: true));
         var options = Ui.Tab(Tr("Настройки"), settings, result: true);
         options.IsVisible = Rules.HasTableOptions || Rules.HasComments;
         sections.Items.Add(options);
@@ -249,6 +250,19 @@ internal sealed partial class StructureView : UserControl, ISaves
     }
 
     public void WarnUnsaved() => status.Text = IsNew ? Tr("Новата таблица още не е създадена. Създай я или затвори таба.") : Tr("Има неизпълнени промени в структурата. Запиши ги или ги отмени.");
+
+    /// <summary>Таблицата се променя в момента.</summary>
+    public bool IsBusy => running is not null;
+
+    /// <summary>Отваря същия раздел като в предишната структура и взема прочетените от нея списъци за избор, ако е от същата схема.</summary>
+    public void Follow(StructureView other)
+    {
+        editorArea.SelectedIndex = other.editorArea.SelectedIndex;
+        if (!ReferenceEquals(other.Browser, Browser) || other.Table.Schema != Table.Schema || other.collation.ItemsSource is not string[] { Length: > 0 } read)
+            return;
+        collation.ItemsSource = columnCollation.ItemsSource = read;
+        tableNames = other.tableNames;
+    }
 
     public async Task<bool> CloseAsync()
     {
@@ -319,9 +333,7 @@ internal sealed partial class StructureView : UserControl, ISaves
         engine.ItemsSource = new[] { loaded.Engine, "InnoDB", "MyISAM" }.Distinct().ToArray();
         nextNumber.IsEnabled = IsNew || loaded.Columns.Any(column => column.Values.DefaultKind == DefaultKind.AutoIncrement);
         nextNumber.PlaceholderText = nextNumber.IsEnabled ? "1" : Tr("няма AUTO_INCREMENT");
-        checkPanel.Children.Clear();
-        foreach (var check in loaded.Checks)
-            checkPanel.Children.Add(new TextBlock { Text = check, FontFamily = Ui.Mono, TextWrapping = TextWrapping.Wrap });
+        ShowChecks(loaded.Checks);
         filling = false;
         Restore(initial);
     }

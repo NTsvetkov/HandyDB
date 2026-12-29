@@ -141,7 +141,7 @@ internal sealed partial class PostgresBrowser
             await using (var command = connection.CreateCommand())
             {
                 command.CommandText = $"LOCK TABLE {Quote(table.Schema)}.{Quote(table.Name)} IN SHARE UPDATE EXCLUSIVE MODE";
-                await command.ExecuteNonQueryAsync(token);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
             }
             if ((await StructureAsync(connection, table, token)).Definition != edit.From.Definition)
                 throw new InvalidOperationException(Tr("Структурата е променена междувременно. Нищо не е изпълнено. Обнови и направи промените отново."));
@@ -166,7 +166,7 @@ internal sealed partial class PostgresBrowser
                 await using var command = connection.CreateCommand();
                 command.CommandText = sql;
                 command.CommandTimeout = 0;
-                await command.ExecuteNonQueryAsync(linked.Token);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(linked.Token));
             }
             if (verify is not null)
                 await verify(connection, linked.Token);

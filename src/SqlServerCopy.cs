@@ -103,7 +103,7 @@ internal sealed partial class SqlServerBrowser
                         command.Transaction = reading;
                         command.CommandText = table.Select(variants: false);
                         command.CommandTimeout = 0;
-                        await using var reader = await command.ExecuteReaderAsync(inner);
+                        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(inner));
                         using var bulk = new SqlBulkCopy(connection, SqlBulkCopyOptions.KeepIdentity | SqlBulkCopyOptions.KeepNulls | SqlBulkCopyOptions.TableLock, transaction)
                         {
                             DestinationTableName = table.Into, BulkCopyTimeout = 0, BatchSize = 0, NotifyAfter = 5000
@@ -112,7 +112,11 @@ internal sealed partial class SqlServerBrowser
                             bulk.ColumnMappings.Add(i, table.Columns[i].Name);
                         bulk.SqlRowsCopied += (_, e) => report(e.RowsCopied);
                         var values = new WholeValues(reader);
-                        await bulk.WriteToServerAsync(values, inner);
+                        await connection.LoggedAsync($"INSERT BULK {table.Into}", SqlDialect.SqlServer, async () =>
+                        {
+                            await bulk.WriteToServerAsync(values, inner);
+                            return true;
+                        });
                         if (!values.Broken)
                             return bulk.RowsCopied64;
                     }

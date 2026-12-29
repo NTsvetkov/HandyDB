@@ -13,7 +13,11 @@ internal sealed record SqlTable(SqlBrowser Browser, string Schema, string Name);
 
 /// <summary>Ред от списъка с таблици. Празните стойности още не са прочетени или ги няма, както при изгледите.</summary>
 internal sealed record SqlTableSummary(SqlTable Table, bool View, string Engine = "", long? Rows = null, long? Bytes = null,
-    bool Approximate = false);
+    bool Approximate = false)
+{
+    /// <summary>Размерът е сборът на частите на разделена таблица, а те са и отделни редове в списъка.</summary>
+    public bool OfParts { get; init; }
+}
 
 internal enum FilterOperator { Equal, Contains, Greater, Less, IsNull, IsNotNull }
 internal sealed record SqlFilter(int Column, FilterOperator Operator, string Value);
@@ -216,7 +220,7 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
         bool[] numeric;
         List<string?[]> rows = [];
         bool truncated;
-        await using (var reader = await command.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, token))
+        await using (var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, token)))
         {
             columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToArray();
             numeric = Enumerable.Range(0, reader.FieldCount).Select(index => IsNumeric(reader, index)).ToArray();
@@ -255,7 +259,7 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
     protected async Task<SqlPage> ReadPageAsync(DbCommand command, int columns, int size, CancellationToken token)
     {
         List<string?[]> rows = [];
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         while (await reader.ReadAsync(token))
         {
             if (rows.Count == size)
@@ -280,7 +284,7 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
         long count = 0;
         await CsvExport.WriteAsync(path, async writer =>
         {
-            await using var reader = await command.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, token);
+            await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, token));
             var numeric = Enumerable.Range(0, reader.FieldCount).Select(index => IsNumeric(reader, index)).ToArray();
             await writer.WriteLineAsync(string.Join(delimiter, Enumerable.Range(0, reader.FieldCount)
                 .Select(index => CsvExport.Field(reader.GetName(index), false, delimiter))));
@@ -303,8 +307,10 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
 
     public static string Size(long bytes) => bytes switch
     {
-        >= 1L << 30 => $"{bytes / (double)(1L << 30):N1} GB",
-        >= 1L << 20 => $"{bytes / (double)(1L << 20):N1} MB",
-        _ => $"{Math.Max(1, bytes >> 10):N0} KB"
+        >= 1L << 40 => $"{bytes / (double)(1L << 40):N2} TB",
+        >= 1L << 30 => $"{bytes / (double)(1L << 30):N2} GB",
+        >= 1L << 20 => $"{bytes / (double)(1L << 20):N2} MB",
+        >= 1L << 10 => $"{bytes / (double)(1L << 10):N2} KB",
+        _ => $"{bytes:N0} B"
     };
 }

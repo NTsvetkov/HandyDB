@@ -245,7 +245,7 @@ internal sealed partial class SqlServerBrowser
         command.Transaction = transaction;
         command.CommandText = sql;
         command.CommandTimeout = 0;
-        await command.ExecuteNonQueryAsync(token);
+        await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
     }
 
     private void RequireWrites()

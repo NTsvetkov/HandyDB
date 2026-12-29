@@ -127,7 +127,7 @@ internal abstract partial class SqlBrowser
                 try
                 {
                     await using var alive = session.Command("SELECT 1");
-                    await alive.ExecuteScalarAsync(CancellationToken.None);
+                    await alive.LoggedAsync(run => run.ExecuteScalarAsync(CancellationToken.None));
                 }
                 catch (Exception)
                 {
@@ -223,7 +223,7 @@ internal sealed partial class PostgresBrowser
         async Task Run(string sql, CancellationToken token)
         {
             await using var command = Command(sql);
-            await command.ExecuteNonQueryAsync(token);
+            await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
         }
         var session = new WriteSession
         {
@@ -264,7 +264,7 @@ internal sealed partial class SqlServerBrowser
             async Task Run(string sql, CancellationToken stop)
             {
                 await using var command = Command(sql);
-                await command.ExecuteNonQueryAsync(stop);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(stop));
             }
             var session = new WriteSession
             {
@@ -355,7 +355,7 @@ internal partial class SqliteBrowser
             async Task Run(string sql)
             {
                 await using var command = Command(sql);
-                await command.ExecuteNonQueryAsync(CancellationToken.None);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(CancellationToken.None));
             }
             return await RunPlanAsync(new WriteSession
             {
@@ -373,7 +373,7 @@ internal partial class SqliteBrowser
                 Changed = async () =>
                 {
                     await using var command = Command("SELECT changes()");
-                    return (long)(await command.ExecuteScalarAsync(CancellationToken.None))!;
+                    return (long)(await command.LoggedAsync(run => run.ExecuteScalarAsync(CancellationToken.None)))!;
                 }
             }, plan, progress, token);
         }, cancellationToken, write: true);

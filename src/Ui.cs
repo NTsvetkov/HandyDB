@@ -19,7 +19,7 @@ namespace HandyDb;
 
 internal sealed record AppSettings(bool LightTheme = false, bool CompactRows = false,
     DecimalSign DecimalSign = DecimalSign.System, bool PreviewSql = false, string? Language = null, int FontPercent = Zoom.Normal, bool KeepHistory = true, bool CheckUpdates = true, bool MonoData = false, bool CollectChanges = false,
-    bool RowForm = false, double FormWidth = 380)
+    bool RowForm = false, double FormWidth = 380, bool PreviewStructure = true, bool QueryPanel = false, double QueryPanelHeight = 220, bool HideServiceQueries = false)
 {
     private static readonly string PathToSettings = AppFolder.File("settings.json");
 
@@ -477,6 +477,32 @@ internal static class Ui
                 DockPanel.SetDock(extras, Dock.Right);
                 strip.Children.Add(extras);
             }
+            // Без тях с мишка не личи, че има още табове встрани.
+            RepeatButton Arrow(string icon, string tip, int step)
+            {
+                var button = new RepeatButton
+                {
+                    Content = Icon(icon, 12), Focusable = false, IsVisible = false, Interval = 60, Padding = new Thickness(6, 0), MinWidth = 24, MinHeight = 24,
+                    Background = Brushes.Transparent, BorderThickness = new Thickness(0), VerticalAlignment = VerticalAlignment.Center
+                };
+                ToolTip.SetTip(button, tip);
+                Avalonia.Automation.AutomationProperties.SetName(button, tip);
+                button.Click += (_, _) => scroll.Offset = new Vector(Math.Clamp(scroll.Offset.X + step * 60, 0, Math.Max(0, scroll.Extent.Width - scroll.Viewport.Width)), 0);
+                return button;
+            }
+            var left = Arrow(Icons.Previous, Tr("Табовете вляво"), -1);
+            var right = Arrow(Icons.Next, Tr("Табовете вдясно"), 1);
+            var arrows = new StackPanel { Orientation = Orientation.Horizontal, Children = { left, right } };
+            DockPanel.SetDock(arrows, Dock.Right);
+            strip.Children.Add(arrows);
+            void ShowArrows()
+            {
+                // Сравнява се с мястото без стрелките, за да не се показват и скриват една след друга.
+                left.IsVisible = right.IsVisible = scroll.Extent.Width > scroll.Viewport.Width + arrows.Bounds.Width + 0.5;
+                left.IsEnabled = scroll.Offset.X > 0.5;
+                right.IsEnabled = scroll.Offset.X + scroll.Viewport.Width < scroll.Extent.Width - 0.5;
+            }
+            scroll.ScrollChanged += (_, _) => ShowArrows();
             strip.Children.Add(scroll);
             var header = new Border { Child = strip, Height = 34 }.Use(Border.BackgroundProperty, results ? Main : Window);
             var content = new ContentPresenter { Name = "PART_SelectedContentHost" };

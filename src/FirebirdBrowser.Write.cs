@@ -55,30 +55,30 @@ internal sealed partial class FirebirdBrowser
                     {
                         // Номерът може да идва от тригер. RETURNING го връща такъв, какъвто е записан.
                         command.CommandText += $"\nRETURNING {string.Join(", ", key.Select(item => Quote(item.Item.Name)))}";
-                        await using var reader = await command.ExecuteReaderAsync(token);
+                        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
                         if (!await reader.ReadAsync(token))
                             throw new InvalidOperationException(Tr($"Тригер в базата е спрял операцията. {Unchanged}"));
                         keys[row] = Enumerable.Range(0, key.Length).Select(index => reader.IsDBNull(index) ? null : Text(reader, index)).ToArray();
                         return;
                     }
-                    if (await command.ExecuteNonQueryAsync(token) is var affected && affected != 1)
+                    if (await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token)) is var affected && affected != 1)
                         throw Refused(affected);
                     keys[row] = key.Select(item => row.Values[item.Index]).ToArray();
                 },
                 Delete = async (_, statement) =>
                 {
                     await using var command = Of(statement);
-                    return await command.ExecuteNonQueryAsync(token);
+                    return await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 },
                 Finds = async statement =>
                 {
                     await using var command = Of(statement);
-                    return await command.ExecuteScalarAsync(token) is not null;
+                    return await command.LoggedAsync(run => run.ExecuteScalarAsync(token)) is not null;
                 },
                 Run = async sql =>
                 {
                     await using var command = Command(connection, transaction, sql);
-                    await command.ExecuteNonQueryAsync(token);
+                    await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 },
                 // Външен ключ и повтаряща се стойност.
                 DependsOnOthers = error => error is FbException { ErrorCode: 335544466 or 335544665 or 335544349 },

@@ -56,7 +56,11 @@ internal sealed record NavigationNode(string Label, DemoTable? Table = null, Nav
     {
         foreach (var group in children.Where(child => child.Group is not null))
             group.expanded = Children?.FirstOrDefault(child => child.Group?.Kind == group.Group!.Kind)?.expanded == true;
+        // Досегашните размери стоят, докато се прочетат новите.
+        var sizes = Tables.Where(table => table.Size.Length > 0).ToLookup(table => table.Label, table => table.Size);
         Children = children;
+        foreach (var table in Tables)
+            table.Size = sizes[table.Label].FirstOrDefault() ?? "";
     }
 
     /// <summary>Видимите редове под този възел, заедно с него, в реда на показване.</summary>
@@ -70,6 +74,30 @@ internal sealed record NavigationNode(string Label, DemoTable? Table = null, Nav
             foreach (var child in Children ?? [])
                 child.AddRows(rows, depth + 1);
     }
+
+    private string size = "";
+
+    /// <summary>Размерът на таблицата заедно с индексите ѝ. Празен е, докато не се прочете и когато сървърът не го дава.</summary>
+    public string Size
+    {
+        get => size;
+        set
+        {
+            if (size == value)
+                return;
+            size = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Size)));
+        }
+    }
+
+    /// <summary>Таблиците, чиито размери вече са поискани.</summary>
+    public NavigationNode[]? Measured { get; set; }
+
+    /// <summary>Отворен е от човека, а не само от търсенето.</summary>
+    public bool Opened => expanded;
+
+    /// <summary>Таблиците и материализираните изгледи вътре.</summary>
+    public IEnumerable<NavigationNode> Tables => (Children ?? []).SelectMany(child => child.Group is null ? [child] : child.Children ?? []).Where(child => child.LiveTable is not null);
 
     private bool current;
 
@@ -180,8 +208,28 @@ internal sealed partial class MainWindow : Window
         // Дългите имена се съкращават, вместо дървото да се измества настрани.
         ScrollViewer.SetHorizontalScrollBarVisibility(tree, Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled);
         tree.ItemTemplate = new FuncDataTemplate<NavigationNode>((node, _) => node is null ? null : BuildRow(node), false);
+        // Чака малко, за да не се отваря структура преди двойния клик.
+        var peek = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        NavigationNode? peeked = null;
+        peek.Tick += (_, _) =>
+        {
+            peek.Stop();
+            if (!dialogOpen && peeked is { LiveTable: { } table } && tree.SelectedItem == (object)peeked && rows.Contains(peeked))
+                PeekStructure(table);
+        };
+        tree.Tapped += (_, e) =>
+        {
+            peek.Stop();
+            if (!AppSettings.Current.PreviewStructure || e.KeyModifiers != KeyModifiers.None ||
+                (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext is not NavigationNode { LiveTable: not null, Routine: null } node)
+                return;
+            peeked = node;
+            peek.Start();
+        };
+        tree.AddHandler(KeyDownEvent, (_, _) => peek.Stop(), Avalonia.Interactivity.RoutingStrategies.Tunnel);
         tree.DoubleTapped += (_, _) =>
         {
+            peek.Stop();
             if (!OpenSelected() && tree.SelectedItem is NavigationNode node)
                 Toggle(node);
         };
@@ -311,7 +359,12 @@ internal sealed partial class MainWindow : Window
                     Source = node,
                     Converter = new Avalonia.Data.Converters.FuncValueConverter<bool, FontWeight>(value => value ? FontWeight.Bold : FontWeight.Normal)
                 });
-                var line = new DockPanel { Background = Brushes.Transparent, Children = { marker, symbol, label }, ContextMenu = label.ContextMenu };
+                var size = Ui.MutedText("");
+                size.FontSize = Ui.SmallSize;
+                size.Margin = new Thickness(8, 0, 4, 0);
+                size.Bind(TextBlock.TextProperty, new Avalonia.Data.Binding(nameof(NavigationNode.Size)) { Source = node });
+                DockPanel.SetDock(size, Dock.Right);
+                var line = new DockPanel { Background = Brushes.Transparent, Children = { marker, symbol, size, label }, ContextMenu = label.ContextMenu };
                 label.ContextMenu = null;
                 ToolTip.SetTip(line, node.Label);
                 if (node.LiveTable is { } dragged)
@@ -674,6 +727,9 @@ internal sealed partial class MainWindow : Window
         var collect = new CheckBox { Content = Tr("Събирай промените в таблиците до общ запис"), IsChecked = AppSettings.Current.CollectChanges };
         ToolTip.SetTip(collect, Tr("Важи за новите табове. Във всеки таб се сменя и с бутона „Събирай промените“."));
         collect.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { CollectChanges = collect.IsChecked == true });
+        var preview = new CheckBox { Content = Tr("Един клик върху таблица показва структурата ѝ"), IsChecked = AppSettings.Current.PreviewStructure };
+        ToolTip.SetTip(preview, Tr("Структурата е в един общ таб, който се сменя със следващата таблица. Двоен клик върху таба го задържа, а двоен клик върху таблицата отваря данните ѝ."));
+        preview.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { PreviewStructure = preview.IsChecked == true });
         var history = new CheckBox { Content = Tr("Пази история на SQL заявките"), IsChecked = AppSettings.Current.KeepHistory };
         ToolTip.SetTip(history, Tr("Старият код на променена или изтрита процедура се пази и без отметката, за да може да се върне."));
         history.IsCheckedChanged += (_, _) => ChangeSettings(AppSettings.Current with { KeepHistory = history.IsChecked == true });
@@ -791,7 +847,7 @@ internal sealed partial class MainWindow : Window
         settings.Flyout = new Flyout
         {
             Placement = PlacementMode.BottomEdgeAlignedRight,
-            Content = new StackPanel { Spacing = 4, Children = { light, compact, mono, previewSql, collect, history, updates, choices, checkResult, restart } }
+            Content = new StackPanel { Spacing = 4, Children = { light, compact, mono, previewSql, preview, collect, history, updates, choices, checkResult, restart } }
         };
 
         // При отваряне от клавиатурата се вижда кое е избрано. С мишката рамката само би пречила.
@@ -866,7 +922,8 @@ internal sealed partial class MainWindow : Window
         }
         sql.Click += (_, _) => NewQuery();
 
-        var extras = Ui.Row(sql, settings);
+        var queries = Ui.Button(Tr("Заявки"), Ui.Icons.History, tip: Tr("Показва всички заявки, които минават в сесията"));
+        var extras = Ui.Row(sql, queries, settings);
         extras.Margin = new Thickness(8, 0);
         tabs = Ui.Tabs(extras);
 
@@ -963,8 +1020,45 @@ internal sealed partial class MainWindow : Window
             .Use(BackgroundProperty, Ui.Line);
         Grid.SetColumn(splitter, 1);
         body.Children.Add(splitter);
-        Grid.SetColumn(tabs, 2);
-        body.Children.Add(tabs);
+        var work = new Grid { RowDefinitions = new RowDefinitions("*,Auto,Auto") };
+        work.Children.Add(tabs);
+        Grid.SetColumn(work, 2);
+        body.Children.Add(work);
+        var logSplitter = new GridSplitter
+        {
+            ResizeDirection = GridResizeDirection.Rows, HorizontalAlignment = HorizontalAlignment.Stretch, Height = 5, IsVisible = false
+        }.Use(BackgroundProperty, Ui.Line);
+        Grid.SetRow(logSplitter, 1);
+        work.Children.Add(logSplitter);
+        QueryPanel? log = null;
+        void ShowQueries(bool show)
+        {
+            if (log is not null)
+            {
+                AppSettings.Change(AppSettings.Current with { QueryPanelHeight = log.Bounds.Height > 0 ? log.Bounds.Height : AppSettings.Current.QueryPanelHeight });
+                work.Children.Remove(log);
+                log = null;
+            }
+            logSplitter.IsVisible = show;
+            var row = work.RowDefinitions[2];
+            row.MinHeight = show ? 90 : 0;
+            row.Height = show ? new GridLength(Math.Clamp(AppSettings.Current.QueryPanelHeight, 90, 600)) : GridLength.Auto;
+            if (show)
+            {
+                log = new QueryPanel(() => ToggleQueries());
+                Grid.SetRow(log, 2);
+                work.Children.Add(log);
+            }
+        }
+        void ToggleQueries()
+        {
+            var show = log is null;
+            ShowQueries(show);
+            ChangeSettings(AppSettings.Current with { QueryPanel = show });
+        }
+        queries.Click += (_, _) => ToggleQueries();
+        if (AppSettings.Current.QueryPanel)
+            ShowQueries(true);
         var start = Ui.Button(Tr("Нова връзка"), Ui.Icons.Plus, primary: true);
         start.HorizontalAlignment = HorizontalAlignment.Center;
         start.Click += async (_, _) => await ConnectAsync();
@@ -977,15 +1071,14 @@ internal sealed partial class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             Children = { hint, start }
         };
-        Grid.SetColumn(empty, 2);
-        body.Children.Add(empty);
+        work.Children.Add(empty);
         void ShowHint()
         {
             empty.IsVisible = tabs.Items.Count == 0;
             start.IsVisible = roots.Count == 0;
             hint.Text = roots.Count == 0
                 ? Tr("Още няма връзки. Добави първата си MySQL, MariaDB, PostgreSQL, SQL Server, Firebird или SQLite база.")
-                : Tr("Отвори връзка и избери база или таблица с двоен клик в дървото.");
+                : Tr("Отвори връзка и избери база или таблица с двоен клик в дървото. Един клик върху таблица показва структурата ѝ.");
         }
         roots.CollectionChanged += (_, _) => ShowHint();
         ShowHint();
@@ -1545,6 +1638,30 @@ internal sealed partial class MainWindow : Window
             rows.RemoveRange(start, removed);
         if (updated.Count - start - end is var added and > 0)
             rows.InsertRange(start, updated.GetRange(start, added));
+        foreach (var node in updated)
+            if (node is { SqlSchema.Browser.SingleDatabase: false, Opened: true, Children: { } tables } && node.Measured != tables)
+            {
+                node.Measured = tables;
+                _ = LoadSizesAsync(node);
+            }
+    }
+
+    /// <summary>Дописва размерите, след като таблиците вече се виждат. На голям сървър четенето им е по-бавно от списъка.</summary>
+    private static async Task LoadSizesAsync(NavigationNode node)
+    {
+        var tables = node.Tables.ToArray();
+        if (tables.Length == 0)
+            return;
+        try
+        {
+            var found = (await node.SqlSchema!.Browser.SummariesAsync(node.SqlSchema.Name, details: true, default)).ToLookup(item => item.Table.Name);
+            foreach (var table in tables)
+                table.Size = found[table.LiveTable!.Name].FirstOrDefault()?.Bytes is { } bytes ? SqlBrowser.Size(bytes) : "";
+        }
+        catch (Exception error) when (error is DbException or InvalidOperationException or OperationCanceledException)
+        {
+            // Дървото работи и без размери. Следващото обновяване опитва пак.
+        }
     }
 
     private static NavigationNode Disconnected(ConnectionProfile profile) =>
@@ -1963,7 +2080,8 @@ internal sealed partial class MainWindow : Window
                     view.ShowContext();
                     break;
                 case StructureView view when Ours(view.Table.Browser):
-                    Reopen(tab, view.IsNew ? null : () => OpenStructure(view.Table));
+                    var peeking = tab == previewTab;
+                    Reopen(tab, view.IsNew ? null : () => ShowStructure(view.Table, peeking));
                     break;
                 case RoutineView view when Ours(view.Browser):
                     Reopen(tab, view.Routine is { } routine ? () => OpenRoutine(routine) : null);
@@ -2295,14 +2413,42 @@ internal sealed partial class MainWindow : Window
     private StructureView? StructureOf(SqlTable table) => tabs.Items.OfType<TabItem>()
         .Select(tab => tab.Content).OfType<StructureView>().FirstOrDefault(view => view.Table == table);
 
-    private void OpenStructure(SqlTable table)
+    /// <summary>Общият таб за структура, който се сменя при един клик върху друга таблица.</summary>
+    private TabItem? previewTab;
+
+    private void OpenStructure(SqlTable table) => ShowStructure(table, preview: false);
+
+    /// <summary>Показва структурата на мястото на предишната, без да мести фокуса от дървото.</summary>
+    private void PeekStructure(SqlTable table)
+    {
+        if (StructureOf(table) is { } existing)
+            tabs.SelectedItem = existing.Parent;
+        else
+            ShowStructure(table, preview: true);
+    }
+
+    /// <summary>Табът вече не се сменя с друга таблица.</summary>
+    private void KeepPreview()
+    {
+        if (previewTab?.Tag is TabTitle title)
+            title.Text.FontStyle = FontStyle.Normal;
+        previewTab = null;
+    }
+
+    private void ShowStructure(SqlTable table, bool preview)
     {
         if (StructureOf(table) is { } existing)
         {
+            if (!preview && existing.Parent == previewTab)
+                KeepPreview();
             tabs.SelectedItem = existing.Parent;
             FocusTab();
             return;
         }
+        // Табът с незаписани промени остава, а новата таблица е в нов.
+        if (preview && previewTab?.Content is StructureView { HasChanges: true } or StructureView { IsBusy: true })
+            KeepPreview();
+        var old = preview && previewTab is not null && tabs.Items.Contains(previewTab) ? previewTab : null;
         var view = new StructureView(table, alter => AlterAsync(table, alter));
         TabItem? tab = null;
         tab = CreateClosableTab(Tr($"{table.Name} · структура"), table.Browser.Title(table.Schema), table.Browser.Name, Ui.Icons.Edit, view, async () =>
@@ -2310,9 +2456,25 @@ internal sealed partial class MainWindow : Window
             if (await view.CloseAsync())
                 RemoveTab(tab!);
         });
-        tabs.Items.Add(tab);
+        if (old?.Content is StructureView before)
+            view.Follow(before);
+        tabs.Items.Insert(old is null ? tabs.Items.Count : tabs.Items.IndexOf(old), tab);
         tabs.SelectedItem = tab;
-        FocusTab();
+        if (!preview)
+        {
+            FocusTab();
+            return;
+        }
+        if (old is not null)
+            tabs.Items.Remove(old);
+        previewTab = tab;
+        ((TabTitle)tab.Tag!).Text.FontStyle = FontStyle.Italic;
+        ToolTip.SetTip(tab, ToolTip.GetTip(tab) + "\n" + Tr("Сменя се със следващата таблица. Двоен клик го задържа."));
+        tab.DoubleTapped += (_, _) =>
+        {
+            if (tab == previewTab)
+                KeepPreview();
+        };
     }
 
     /// <summary>Заключва таба с данните, докато сървърът променя колоните, и после го зарежда наново.</summary>
@@ -2480,7 +2642,62 @@ internal sealed partial class MainWindow : Window
             }
             await onClose();
         };
+        var only = new MenuItem { Header = Tr("Затвори"), InputGesture = new KeyGesture(Key.W, KeyModifiers.Control) };
+        only.Click += async (_, _) => await CloseTabsAsync([tab]);
+        var others = new MenuItem { Header = Tr("Затвори останалите") };
+        others.Click += async (_, _) => await CloseTabsAsync([.. tabs.Items.OfType<TabItem>().Where(item => item != tab)], tab);
+        var right = new MenuItem { Header = Tr("Затвори всички вдясно") };
+        right.Click += async (_, _) => await CloseTabsAsync([.. tabs.Items.OfType<TabItem>().Skip(tabs.Items.IndexOf(tab) + 1)], tab);
+        var menu = new ContextMenu { Items = { only, others, right } };
+        menu.Opening += (_, _) =>
+        {
+            others.IsEnabled = tabs.Items.Count > 1;
+            right.IsEnabled = tabs.Items.IndexOf(tab) < tabs.Items.Count - 1;
+        };
+        tab.ContextMenu = menu;
         return tab;
+    }
+
+    private bool closingTabs;
+
+    /// <summary>Затваря табовете един по един. Отказът за незаписан таб спира и останалите.</summary>
+    /// <param name="keep">Табът, който остава отворен и избран.</param>
+    private async Task CloseTabsAsync(TabItem[] closing, TabItem? keep = null)
+    {
+        if (closingTabs)
+            return;
+        closingTabs = true;
+        try
+        {
+            // Иначе всеки следващ таб би се показвал и зареждал, преди да се затвори.
+            if (keep is not null && closing.Contains(tabs.SelectedItem))
+                tabs.SelectedItem = keep;
+            foreach (var tab in closing)
+            {
+                if (!tabs.Items.Contains(tab) || tab.Tag is not TabTitle title)
+                    continue;
+                var asks = IsUnsaved(tab);
+                if (asks)
+                {
+                    // Въпросът се отнася за видимия таб.
+                    tabs.SelectedItem = tab;
+                    tabs.UpdateLayout();
+                }
+                await title.Close();
+                if (tabs.Items.Contains(tab))
+                {
+                    // Причината е в самия таб.
+                    tabs.SelectedItem = tab;
+                    return;
+                }
+                if (asks && keep is not null && tabs.Items.Contains(keep))
+                    tabs.SelectedItem = keep;
+            }
+        }
+        finally
+        {
+            closingTabs = false;
+        }
     }
 
     // Базата се вижда в таба само когато два таба са с еднакво име.
@@ -2497,6 +2714,8 @@ internal sealed partial class MainWindow : Window
         var index = tabs.Items.IndexOf(tab);
         var selected = ReferenceEquals(tabs.SelectedItem, tab);
         tabs.Items.Remove(tab);
+        if (tab == previewTab)
+            previewTab = null;
         if (selected && tabs.Items.Count > 0)
             tabs.SelectedIndex = Math.Min(index, tabs.Items.Count - 1);
         if (!selected)

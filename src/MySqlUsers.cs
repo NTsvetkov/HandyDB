@@ -183,12 +183,12 @@ internal sealed partial class MySqlBrowser
         var statements = plans.SelectMany(plan => plan.Statements).ToArray();
         await using var command = connection.CreateCommand();
         command.CommandText = "SET SESSION lock_wait_timeout = 10";
-        await command.ExecuteNonQueryAsync(lifetime.Token);
+        await command.LoggedAsync(run => run.ExecuteNonQueryAsync(lifetime.Token));
         for (var done = 0; done < statements.Length; done++)
             try
             {
                 command.CommandText = statements[done].Sql;
-                await command.ExecuteNonQueryAsync(lifetime.Token);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(lifetime.Token));
                 if (statements[done].OwnPassword is { } changed)
                 {
                     UsePassword(changed);

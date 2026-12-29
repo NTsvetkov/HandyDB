@@ -143,7 +143,7 @@ internal sealed partial class SqlServerBrowser
         command.Transaction = transaction;
         command.CommandText = source.Select(variants: true);
         command.CommandTimeout = 0;
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         long count = 0;
         var text = new StringBuilder();
         var pending = 0;

@@ -237,10 +237,10 @@ internal sealed partial class PostgresBrowser
             await connection.OpenAsync(linked.Token);
             await using var command = connection.CreateCommand();
             command.CommandText = "SET default_transaction_read_only = off";
-            await command.ExecuteNonQueryAsync(linked.Token);
+            await command.LoggedAsync(run => run.ExecuteNonQueryAsync(linked.Token));
             command.CommandText = sql;
             command.CommandTimeout = 0;
-            await command.ExecuteNonQueryAsync(linked.Token);
+            await command.LoggedAsync(run => run.ExecuteNonQueryAsync(linked.Token));
         }
         catch (PostgresException error)
         {

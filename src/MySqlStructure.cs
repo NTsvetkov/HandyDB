@@ -20,7 +20,12 @@ internal static partial class MySqlStructure
         {
             var tokens = Split(item, null);
             if (item.StartsWith('`'))
+            {
                 columns.Add(Column(item, tokens, collations));
+                // MariaDB изписва проверката до самата колона.
+                if (tokens.IndexOf("CHECK") is > 0 and var check && check + 1 < tokens.Count)
+                    checks.Add("CHECK " + tokens[check + 1]);
+            }
             else if (tokens is ["CONSTRAINT", _, "FOREIGN", ..])
                 foreignKeys.Add(new ExistingForeignKey(Name(tokens[1]), item));
             else if (tokens[0] is "CONSTRAINT" or "CHECK" or "PERIOD")

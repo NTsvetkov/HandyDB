@@ -72,12 +72,16 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
             results!.SelectedItem is TabItem { Content: TableEditor { Tag: string statement } }
                 ? (Tr("заявка"), (delimiter, path, progress, token) => Browser.ExportAsync(schema, statement, delimiter, path, progress, token), null) : null);
         export.IsVisible = false;
-        var extras = Ui.Row(copy, export);
+        var readOnly = Ui.MutedText(Tr("Само за преглед"));
+        readOnly.IsVisible = false;
+        readOnly.Background = Brushes.Transparent;
+        ToolTip.SetTip(readOnly, ReadOnlyResult);
+        var extras = Ui.Row(readOnly, copy, export);
         extras.Margin = new Thickness(0, 0, 10, 0);
         results = Ui.Tabs(extras, results: true);
         results.SelectionChanged += (_, _) =>
         {
-            copy.IsVisible = results.SelectedItem is TabItem { Content: TableEditor };
+            readOnly.IsVisible = copy.IsVisible = results.SelectedItem is TabItem { Content: TableEditor };
             export.IsVisible = results.SelectedItem is TabItem { Content: TableEditor { Tag: string } };
         };
         var toolbar = Ui.Toolbar(Ui.Tools(run, cancel, format, history, files, Ui.MutedText(Tr("Ctrl+Enter или F5"))),
@@ -474,6 +478,7 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
 
         using var request = new CancellationTokenSource();
         running = request;
+        QueryLog.Typed = sql;
         run.IsEnabled = false;
         cancel.IsEnabled = true;
         status.Text = Tr("Изпълнение…");
@@ -730,12 +735,21 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
         Text = text, TextWrapping = TextWrapping.Wrap
     });
 
+    private static string ReadOnlyResult => Tr("Редовете от заявка само се виждат. За да ги промениш, отвори таблицата с двоен клик в дървото или изпълни UPDATE.");
+
     private Control ResultGrid(SqlQueryResult result, string? statement)
     {
         var model = new DemoTable(Browser.Name, schema, "SQL",
             result.Columns.Select((name, index) => new Column(name, Numeric: result.Numeric?[index] == true)).ToArray(), []);
         var grid = new TableEditor(model, readOnly: true, hostStatus: status) { Tag = statement };
         grid.ShowLivePage(new SqlPage(result.Rows, false), 0, null, false);
+        // Опитът за редакция казва защо не става, вместо да не направи нищо.
+        grid.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None)
+                status.Text = ReadOnlyResult;
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        grid.AddHandler(DoubleTappedEvent, (_, _) => status.Text = ReadOnlyResult, RoutingStrategies.Bubble, handledEventsToo: true);
         return grid;
     }
 }
