@@ -146,7 +146,7 @@ internal sealed record NavigationNode(string Label, DemoTable? Table = null, Nav
     public override string ToString() => Label;
 }
 
-internal sealed partial class MainWindow : Window
+internal sealed partial class MainWindow : Window, IRowFormHost
 {
     private readonly TabControl tabs;
     private sealed record TabTitle(string Name, string Database, TextBlock Text, Func<Task> Close);
@@ -162,7 +162,11 @@ internal sealed partial class MainWindow : Window
     private readonly ListBox tree;
     private readonly HashSet<NavigationNode> loading = [];
     private readonly HashSet<SqlTable> altering = [];
-    private Action? showActions, refreshInfo;
+    private Action? showActions, refreshInfo, showSide;
+    private Action<bool>? showForm;
+    private const double NarrowSide = 200;
+    /// <summary>Таблицата в активния таб и тази, чиято форма е в колоната вдясно.</summary>
+    private TableEditor? shownEditor, placedForm;
     private readonly List<TransferWindow> transfers = [];
     private NavigationNode? currentNode;
     private bool refreshing;
@@ -900,7 +904,7 @@ internal sealed partial class MainWindow : Window
         sql.Click += (_, _) => NewQuery();
 
         var queries = Ui.Button(Tr("Заявки"), Ui.Icons.History, tip: Tr("Показва всички заявки, които минават в сесията"));
-        var infoToggle = Ui.IconButton(Ui.Icons.Info, Tr("Показва или скрива информацията вдясно"));
+        var infoToggle = Ui.IconButton(Ui.Icons.Info, Tr("Показва или скрива колоната вдясно"));
         var extras = Ui.Row(sql, queries, infoToggle, settings);
         extras.Margin = new Thickness(8, 0);
         tabs = Ui.Tabs(extras);
@@ -1043,59 +1047,109 @@ internal sealed partial class MainWindow : Window
         Grid.SetColumn(infoSplitter, 3);
         body.Children.Add(infoSplitter);
         var infoColumn = body.ColumnDefinitions[4];
-        infoSplitter.DragCompleted += (_, _) => ChangeSettings(AppSettings.Current with { InfoWidth = Math.Round(infoColumn.ActualWidth) });
+        infoSplitter.DragCompleted += (_, _) => ChangeSettings(AppSettings.Current with { SideWidth = Math.Round(infoColumn.ActualWidth) });
         // При бързо обикаляне с мишката или стрелките се чете само последното.
         var infoDelay = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        var stale = false;
         void ReadInfo(bool again)
         {
             infoDelay.Stop();
-            if (info is null)
+            stale |= again;
+            // Докато се вижда формата, сървърът не се пита за информация.
+            if (info is null || placedForm is not null)
                 return;
             var node = tree.SelectedItem as NavigationNode;
-            info.Show(node is null ? null : InfoOf(node), node is null ? [] : InfoActions(node), again);
+            info.Show(node is null ? null : InfoOf(node), node is null ? [] : InfoActions(node), stale);
+            stale = false;
         }
         infoDelay.Tick += (_, _) => ReadInfo(again: false);
-        void ShowInfo(bool show)
+        // Избраното в дървото е по-важно от реда в таблицата, докато човекът не се върне в нея.
+        var fromTree = false;
+        void ShowSide()
         {
-            if (info is not null)
+            var chosen = AppSettings.Current;
+            var form = chosen.RowForm && !(fromTree && chosen.InfoPanel) ? shownEditor : null;
+            var show = chosen.InfoPanel || form is not null;
+            var before = placedForm;
+            var inside = before is { HasFocus: true, IsKeyboardFocusWithin: false };
+            placedForm = form;
+            if (show != info is not null)
             {
-                info.Stop();
-                body.Children.Remove(info);
-                info = null;
+                infoSplitter.IsVisible = show;
+                infoColumn.Width = show ? new GridLength(Math.Clamp(chosen.SideWidth, NarrowSide, 900)) : GridLength.Auto;
+                LimitInfo();
+                if (show)
+                {
+                    info = new InfoPanel(ToggleSide, asForm =>
+                    {
+                        fromTree = false;
+                        ChangeSettings(AppSettings.Current with { InfoPanel = AppSettings.Current.InfoPanel || !asForm, RowForm = asForm });
+                        ShowSide();
+                    });
+                    Grid.SetColumn(info, 4);
+                    body.Children.Add(info);
+                }
+                else
+                {
+                    info!.Stop();
+                    info.ShowForm(null, false);
+                    body.Children.Remove(info);
+                    info = null;
+                    stale = true;
+                }
             }
-            infoSplitter.IsVisible = show;
-            infoColumn.Width = show ? new GridLength(Math.Clamp(AppSettings.Current.InfoWidth, 180, 700)) : GridLength.Auto;
-            LimitInfo();
-            if (!show)
-                return;
-            info = new InfoPanel(ToggleInfo);
-            Grid.SetColumn(info, 4);
-            body.Children.Add(info);
-            ReadInfo(again: true);
+            info?.ShowForm(form?.TakeForm(), shownEditor is not null);
+            if (before != form)
+            {
+                before?.FormPlaced(false);
+                if (inside && before == shownEditor)
+                    before!.FocusGrid();
+            }
+            form?.FormPlaced(true);
+            ReadInfo(again: false);
         }
         // В тесен прозорец първо се свива тази колона, за да остане място за таба.
         void LimitInfo()
         {
-            infoColumn.MaxWidth = body.Bounds.Width > 0 ? Math.Max(180, body.Bounds.Width - body.ColumnDefinitions[0].ActualWidth - 440) : double.PositiveInfinity;
-            infoColumn.MinWidth = infoSplitter.IsVisible ? 180 : 0;
+            infoColumn.MaxWidth = body.Bounds.Width > 0 ? Math.Max(NarrowSide, body.Bounds.Width - body.ColumnDefinitions[0].ActualWidth - 440) : double.PositiveInfinity;
+            infoColumn.MinWidth = infoSplitter.IsVisible ? NarrowSide : 0;
         }
-        void ToggleInfo()
+        void ToggleSide()
         {
-            var show = info is null;
-            ShowInfo(show);
-            ChangeSettings(AppSettings.Current with { InfoPanel = show });
+            ChangeSettings(AppSettings.Current with { InfoPanel = info is null, RowForm = false });
+            fromTree = false;
+            ShowSide();
         }
+        void ChooseFromTree(bool chosen)
+        {
+            if (fromTree == chosen)
+                return;
+            fromTree = chosen;
+            ShowSide();
+        }
+        showSide = ShowSide;
+        showForm = show =>
+        {
+            fromTree = false;
+            ChangeSettings(AppSettings.Current with { RowForm = show });
+            ShowSide();
+            // Полетата трябва да са подредени, преди да вземат фокуса.
+            body.UpdateLayout();
+        };
+        tree.Tapped += (_, _) => ChooseFromTree(true);
+        work.AddHandler(GotFocusEvent, (_, _) => ChooseFromTree(false), Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: true);
         body.SizeChanged += (_, _) => LimitInfo();
-        infoToggle.Click += (_, _) => ToggleInfo();
+        infoToggle.Click += (_, _) => ToggleSide();
         tree.SelectionChanged += (_, _) =>
         {
             infoDelay.Stop();
             infoDelay.Start();
+            if (tree.IsKeyboardFocusWithin)
+                ChooseFromTree(true);
         };
         refreshInfo = () => ReadInfo(again: true);
         Closed += (_, _) => info?.Stop();
-        if (AppSettings.Current.InfoPanel)
-            ShowInfo(true);
+        ShowSide();
         if (AppSettings.Current.QueryPanel)
             ShowQueries(true);
         var start = Ui.Button(Tr("Нова връзка"), Ui.Icons.Plus, primary: true);
@@ -1271,8 +1325,10 @@ internal sealed partial class MainWindow : Window
         };
         tabs.SelectionChanged += (_, e) =>
         {
-            if (ReferenceEquals(e.Source, tabs))
-                MarkCurrent();
+            if (!ReferenceEquals(e.Source, tabs))
+                return;
+            MarkCurrent();
+            ChooseFromTree(false);
         };
 
         if (tables.Length > 0)
@@ -1280,6 +1336,27 @@ internal sealed partial class MainWindow : Window
             Open(tables[^1]);
             Open(tables[0]);
         }
+    }
+
+    void IRowFormHost.EditorShown(TableEditor editor) => ChangeEditor(editor);
+
+    void IRowFormHost.EditorHidden(TableEditor editor)
+    {
+        if (shownEditor == editor)
+            ChangeEditor(null);
+    }
+
+    void IRowFormHost.ShowForm(TableEditor editor, bool show)
+    {
+        shownEditor = editor;
+        showForm?.Invoke(show);
+    }
+
+    // При смяна на таб едната таблица излиза, а другата влиза. Колоната се подрежда веднъж, след двете.
+    private void ChangeEditor(TableEditor? editor)
+    {
+        shownEditor = editor;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => showSide?.Invoke(), Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
     private static TableEditor? EditorOf(TabItem tab) => tab.Content as TableEditor ?? (tab.Content as SqlTableView)?.Editor;

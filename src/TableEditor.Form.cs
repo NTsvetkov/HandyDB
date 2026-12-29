@@ -13,9 +13,18 @@ using Avalonia.VisualTree;
 
 namespace HandyDb;
 
+/// <summary>Прозорецът, който показва формата за един ред в колоната си вдясно.</summary>
+internal interface IRowFormHost
+{
+    /// <summary>Таблицата вече се вижда.</summary>
+    void EditorShown(TableEditor editor);
+    void EditorHidden(TableEditor editor);
+    void ShowForm(TableEditor editor, bool show);
+}
+
 internal sealed partial class TableEditor
 {
-    private const double SplitterWidth = 5;
+    private const double SplitterWidth = 5, OwnFormWidth = 380;
 
     private readonly Grid body = new() { ColumnDefinitions = new ColumnDefinitions("*,0,0") };
     private readonly ToggleButton formToggle = new()
@@ -28,12 +37,17 @@ internal sealed partial class TableEditor
     /// <summary>Стойностите са прочетени само за преглед и дългите са съкратени до <see cref="CopyAs.ShownLength"/> знака.</summary>
     public bool Shortened { get; init; }
 
-    /// <summary>Дали формата е отворена се помни и за следващите таблици, но не и за резултатите от SQL.</summary>
-    private bool RemembersForm => !readOnly && !fixedRows || sortLive is not null;
+    /// <summary>Бутонът за формата е над таблиците, а в резултатите от SQL тя се отваря с F6.</summary>
+    private bool HasFormButton => !readOnly && !fixedRows || sortLive is not null;
 
-    private bool FormShown => form is { IsVisible: true };
+    private bool FormShown => form is { Active: true };
 
     private bool InForm => FormShown && form!.IsKeyboardFocusWithin;
+
+    /// <summary>Клавишите са за тази таблица, независимо дали са в клетка или във формата.</summary>
+    public bool HasFocus => IsKeyboardFocusWithin || InForm;
+
+    private IRowFormHost? formHost;
 
     private void ReturnFocus(bool toForm)
     {
@@ -43,46 +57,84 @@ internal sealed partial class TableEditor
             form!.FocusField(current.Column);
     }
 
-    /// <summary>Формата се създава при първото отваряне. Дотогава таблицата не плаща за нея.</summary>
-    private void ShowForm(bool show, bool remember = true)
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        if (show != FormShown)
+        base.OnAttachedToVisualTree(e);
+        formHost = TopLevel.GetTopLevel(this) as IRowFormHost;
+        formHost?.EditorShown(this);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        formHost?.EditorHidden(this);
+        formHost = null;
+    }
+
+    /// <summary>Формата се създава при първото отваряне. Дотогава таблицата не плаща за нея.</summary>
+    private RowForm CreateForm()
+    {
+        if (form is not null)
+            return form;
+        form = new RowForm(this) { IsEnabled = IsEffectivelyEnabled };
+        // Формата е извън таблицата, но спира заедно с нея, докато се зарежда или се променя структурата.
+        PropertyChanged += (_, e) =>
         {
+            if (e.Property == IsEffectivelyEnabledProperty)
+                form.IsEnabled = IsEffectivelyEnabled;
+        };
+        return form;
+    }
+
+    /// <summary>Дава формата на колоната вдясно.</summary>
+    public Control TakeForm() => CreateForm();
+
+    /// <summary>Колоната е сложила или е махнала формата.</summary>
+    public void FormPlaced(bool shown)
+    {
+        formToggle.IsChecked = shown;
+        if (shown)
+            form!.Sync();
+    }
+
+    private void ShowForm(bool show)
+    {
+        if (formHost is { } host)
+            host.ShowForm(this, show);
+        else if (show != FormShown)
+        {
+            // В прозорец без такава колона, например при пускане на процедура, формата е до самата таблица.
             var inside = InForm;
-            if (form is null)
+            if (splitter is null)
             {
-                form = new RowForm(this);
                 splitter = new GridSplitter
                 {
                     ResizeDirection = GridResizeDirection.Columns, HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 4
                 }.Use(BackgroundProperty, Ui.Line);
-                splitter.DragCompleted += (_, _) =>
-                    AppSettings.Change(AppSettings.Current with { FormWidth = Math.Round(body.ColumnDefinitions[2].ActualWidth) });
                 Grid.SetColumn(splitter, 1);
-                Grid.SetColumn(form, 2);
+                Grid.SetColumn(CreateForm(), 2);
                 body.Children.Add(splitter);
-                body.Children.Add(form);
+                body.Children.Add(form!);
                 body.SizeChanged += (_, _) => LimitForm();
             }
-            form.IsVisible = splitter!.IsVisible = show;
+            form!.IsVisible = splitter.IsVisible = show;
             body.ColumnDefinitions[1].Width = new GridLength(show ? SplitterWidth : 0);
             body.ColumnDefinitions[2].MinWidth = 0;
-            body.ColumnDefinitions[2].Width = new GridLength(show ? AppSettings.Current.FormWidth : 0);
+            body.ColumnDefinitions[2].Width = new GridLength(show ? OwnFormWidth : 0);
             LimitForm();
             if (show)
                 form.Sync();
             else if (inside)
                 FocusGrid();
-            if (remember && RemembersForm)
-                AppSettings.Change(AppSettings.Current with { RowForm = show });
         }
-        formToggle.IsChecked = show;
+        // Бутонът се е обърнал сам от щракването.
+        formToggle.IsChecked = FormShown;
     }
 
     // В тесен прозорец поне една трета остава за таблицата.
     private void LimitForm()
     {
-        if (!FormShown || body.Bounds.Width <= 0)
+        if (splitter is not { IsVisible: true } || body.Bounds.Width <= 0)
             return;
         var column = body.ColumnDefinitions[2];
         column.MaxWidth = Math.Max(120, body.Bounds.Width * 2 / 3);
@@ -184,10 +236,8 @@ internal sealed partial class TableEditor
             previousRow.Focusable = nextRow.Focusable = false;
             previousRow.Click += async (_, _) => await owner.MoveRowAsync(-1);
             nextRow.Click += async (_, _) => await owner.MoveRowAsync(1);
-            var close = Ui.IconButton(Ui.Icons.Close, Tr("Скрий формата · F6"));
-            close.Click += (_, _) => owner.ShowForm(false);
             var head = new DockPanel { Margin = new Thickness(10, 3, 4, 3) };
-            var buttons = Ui.Row(previousRow, nextRow, close);
+            var buttons = Ui.Row(previousRow, nextRow);
             buttons.Spacing = 0;
             DockPanel.SetDock(buttons, Dock.Right);
             head.Children.Add(buttons);
@@ -318,7 +368,7 @@ internal sealed partial class TableEditor
         /// <summary>Показва избрания ред, щом програмата се освободи. При задържана стрелка междинните редове се прескачат.</summary>
         public void Invalidate()
         {
-            if (waiting || !IsVisible)
+            if (waiting || !Active)
                 return;
             waiting = true;
             Dispatcher.UIThread.Post(() =>
@@ -328,9 +378,12 @@ internal sealed partial class TableEditor
             }, DispatcherPriority.Background);
         }
 
+        /// <summary>Вижда се в момента. Колоната вдясно я маха, когато показва друго.</summary>
+        public bool Active => IsVisible && Parent is not null;
+
         public void Sync()
         {
-            if (!IsVisible)
+            if (!Active)
                 return;
             var index = owner.current.Row;
             var now = index >= 0 && index < owner.pageRows.Count ? owner.pageRows[index] : null;

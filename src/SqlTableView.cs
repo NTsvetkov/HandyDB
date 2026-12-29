@@ -408,7 +408,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
 
         busy = true;
         // Таблицата е изключена, докато зарежда, и губи фокуса.
-        var focused = editor?.IsKeyboardFocusWithin == true;
+        var focused = editor?.HasFocus == true;
         UpdateControls();
         if (focused)
             late.Request();

@@ -389,7 +389,7 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
     }
 
     /// <summary>В редактиран резултат записва редовете, а иначе текста.</summary>
-    public Task SaveAsync() => Selected is { Edit: not null, IsKeyboardFocusWithin: true } view ? view.Editor.SaveAsync() : SaveFileAsync();
+    public Task SaveAsync() => Selected is { Edit: not null } view && (view.IsKeyboardFocusWithin || view.Editor.HasFocus) ? view.Editor.SaveAsync() : SaveFileAsync();
 
     /// <summary>Записва текста във файла му. Ако още няма файл или choose е true, първо пита къде.</summary>
     public async Task<bool> SaveFileAsync(bool choose = false)
