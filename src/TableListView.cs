@@ -87,7 +87,7 @@ internal sealed class TableListView : ObjectListView<SqlTableSummary>
 
     protected override string Describe(SqlTableSummary[] selected)
     {
-        var bytes = (selected.Length > 0 ? selected : Shown).Sum(item => item.Bytes ?? 0);
+        var bytes = (selected.Length > 0 ? selected : Shown).Sum(item => item.OfParts && selected.Length != 1 ? 0 : item.Bytes ?? 0);
         return (selected.Length > 0 ? Tr($"избрани {selected.Length:N0} от {Shown.Count:N0}") : Tr($"{Shown.Count:N0} таблици и изгледи")) +
             (bytes > 0 ? $" · {SqlBrowser.Size(bytes)}" : "");
     }

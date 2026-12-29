@@ -49,7 +49,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
 
     private MySqlConnection Connect(string? address = null)
     {
-        var connection = new MySqlConnection(address ?? connectionString);
+        var connection = new MySqlConnection(address ?? connectionString).Named(Name);
         if (checkCertificate is not null)
             connection.RemoteCertificateValidationCallback = checkCertificate;
         return connection;
@@ -61,7 +61,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT 1";
-        await command.ExecuteScalarAsync(lifetime.Token);
+        await command.LoggedAsync(run => run.ExecuteScalarAsync(lifetime.Token));
     }
 
     public override void Disconnect()
@@ -82,7 +82,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             ORDER BY SCHEMA_NAME
             """;
         List<string> names = [];
-        await using var reader = await command.ExecuteReaderAsync(lifetime.Token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(lifetime.Token));
         while (await reader.ReadAsync(lifetime.Token))
             names.Add(reader.GetString(0));
 
@@ -107,7 +107,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         if (schema is not null)
             command.Parameters.AddWithValue("@schema", schema);
         List<SqlTable> tables = [];
-        await using var reader = await command.ExecuteReaderAsync(lifetime.Token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(lifetime.Token));
         while (await reader.ReadAsync(lifetime.Token))
             tables.Add(new SqlTable(this, reader.GetString(0), reader.GetString(1)));
         return tables.ToLookup(table => table.Schema, table => new NavigationNode(table.Name, LiveTable: table));
@@ -129,7 +129,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             """;
         command.Parameters.AddWithValue("@schema", schema);
         List<SqlTableSummary> tables = [];
-        await using var reader = await command.ExecuteReaderAsync(linked.Token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(linked.Token));
         while (await reader.ReadAsync(linked.Token))
         {
             var item = new SqlTableSummary(new SqlTable(this, schema, reader.GetString(0)), reader.GetString(1) == "VIEW");
@@ -151,7 +151,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         command.CommandTimeout = 120;
         command.CommandText = "SELECT TABLE_SCHEMA, COUNT(*) FROM information_schema.TABLES GROUP BY TABLE_SCHEMA";
         Dictionary<string, long> counts = [];
-        await using var reader = await command.ExecuteReaderAsync(linked.Token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(linked.Token));
         while (await reader.ReadAsync(linked.Token))
             counts[reader.GetString(0)] = Convert.ToInt64(reader.GetValue(1), CultureInfo.InvariantCulture);
         return counts;
@@ -185,7 +185,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             """;
         command.Parameters.AddWithValue("@schema", schema);
         List<(string Table, string Column, string Type)> columns = [];
-        await using var reader = await command.ExecuteReaderAsync(lifetime.Token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(lifetime.Token));
         while (await reader.ReadAsync(lifetime.Token))
             columns.Add((reader.GetString(0), reader.GetString(1), reader.GetString(2)));
         return columns.GroupBy(item => item.Table)
@@ -204,7 +204,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             await using var setup = connection.CreateCommand();
             setup.CommandText = "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'" +
                 (rowLimit is { } limit ? $", sql_select_limit = {limit}" : "");
-            await setup.ExecuteNonQueryAsync(token);
+            await setup.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
             return connection;
         }
         catch
@@ -246,7 +246,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         command.Parameters.AddWithValue("@schema", table.Schema);
         command.Parameters.AddWithValue("@table", table.Name);
         List<SqlColumn> columns = [];
-        await using var reader = await command.ExecuteReaderAsync(lifetime.Token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(lifetime.Token));
         while (await reader.ReadAsync(lifetime.Token))
             columns.Add(new(reader.GetString(0), reader.GetString(1), reader.GetString(2) == "PRI", reader.GetString(3) == "YES", reader.GetString(4))
             {
@@ -332,7 +332,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
                     command.Parameters.AddWithValue(parameter, FilterValue(column, filter));
                 return clause;
             });
-            return " WHERE (" + string.Join(filters.MatchAny ? " OR " : " AND ", clauses) + ")";
+            return " WHERE (" + filters.Join(clauses) + ")";
         }
         return "";
     }
@@ -346,7 +346,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         await using var command = connection.CreateCommand();
         command.CommandTimeout = 120;
         command.CommandText = $"SELECT COUNT(*) FROM {Quote(table.Schema)}.{Quote(table.Name)}" + Where(command, columns, filters);
-        return Convert.ToInt64(await command.ExecuteScalarAsync(linked.Token), CultureInfo.InvariantCulture);
+        return Convert.ToInt64(await command.LoggedAsync(run => run.ExecuteScalarAsync(linked.Token)), CultureInfo.InvariantCulture);
     }
 
     /// <summary>Приблизителният брой от сървъра, без да се четат редовете. Null при изглед.</summary>
@@ -359,7 +359,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         command.CommandText = "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = @schema AND TABLE_NAME = @table";
         command.Parameters.AddWithValue("@schema", table.Schema);
         command.Parameters.AddWithValue("@table", table.Name);
-        return await command.ExecuteScalarAsync(linked.Token) is { } rows and not DBNull
+        return await command.LoggedAsync(run => run.ExecuteScalarAsync(linked.Token)) is { } rows and not DBNull
             ? Convert.ToInt64(rows, CultureInfo.InvariantCulture) : null;
     }
 
@@ -433,18 +433,18 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             {
                 sent = true;
                 await using var command = Command(connection, transaction, statement);
-                return await command.ExecuteNonQueryAsync(token);
+                return await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
             },
             Finds = async statement =>
             {
                 // Така се вижда последното състояние, а не това от началото на транзакцията.
                 await using var command = Command(connection, transaction, statement with { Text = statement.Text + " FOR UPDATE" });
-                return await command.ExecuteScalarAsync(token) is not null;
+                return await command.LoggedAsync(run => run.ExecuteScalarAsync(token)) is not null;
             },
             Run = async sql =>
             {
                 await using var command = new MySqlCommand(sql, connection, transaction);
-                await command.ExecuteNonQueryAsync(token);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 // Второ минаване би повторило записаното от тригера.
                 if (sql.StartsWith("ROLLBACK", StringComparison.Ordinal) && await CheckAsync(transaction) != Rollback.Full)
                     throw new InvalidOperationException(NotAffected);
@@ -485,13 +485,13 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         {
             var (listed, found) = (0L, Rollback.Full);
             await using (var command = new MySqlCommand("SHOW WARNINGS", connection, current))
-            await using (var reader = await command.ExecuteReaderAsync(CancellationToken.None))
+            await using (var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(CancellationToken.None)))
                 for (; await reader.ReadAsync(CancellationToken.None); listed++)
                     if (reader.GetInt32(1) == 1196)
                         found = Rollback.Partial;
             // При малък max_error_count сървърът брои предупрежденията, но не ги показва.
             await using var count = new MySqlCommand("SHOW COUNT(*) WARNINGS", connection, current);
-            if (found == Rollback.Full && Convert.ToInt64(await count.ExecuteScalarAsync(CancellationToken.None), CultureInfo.InvariantCulture) > listed)
+            if (found == Rollback.Full && Convert.ToInt64(await count.LoggedAsync(run => run.ExecuteScalarAsync(CancellationToken.None)), CultureInfo.InvariantCulture) > listed)
                 found = Rollback.Unconfirmed;
             return rollback = (Rollback)Math.Max((int)rollback, (int)found);
         }
@@ -552,7 +552,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         });
         read.CommandText = $"SELECT {string.Join(", ", columns.Select(column => Field(column, fullValues: true)))} " +
             $"FROM {Quote(table.Schema)}.{Quote(table.Name)} WHERE {string.Join(" AND ", keyConditions)}";
-        await using var reader = await read.ExecuteReaderAsync(token);
+        await using var reader = await read.LoggedAsync(run => run.ExecuteReaderAsync(token));
         if (!await reader.ReadAsync(token))
             throw new InvalidOperationException(withoutRollback
                 ? Tr("Редът е изпратен, но после не беше намерен. Натисни „Обнови“ и провери таблицата.")
@@ -605,7 +605,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             await using var setup = connection.CreateCommand();
             // Без строг режим (например в XAMPP) сървърът тихо отрязва или подменя невалидни стойности.
             setup.CommandText = "SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION'";
-            await setup.ExecuteNonQueryAsync(lifetime.Token);
+            await setup.LoggedAsync(run => run.ExecuteNonQueryAsync(lifetime.Token));
             return connection;
         }
         catch
@@ -626,7 +626,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             """;
         command.Parameters.AddWithValue("@schema", table.Schema);
         command.Parameters.AddWithValue("@table", table.Name);
-        return await command.ExecuteScalarAsync(lifetime.Token) as string;
+        return await command.LoggedAsync(run => run.ExecuteScalarAsync(lifetime.Token)) as string;
     }
 
     /// <summary>Подготвя смяна на MyISAM или Aria с InnoDB и обратно, без да я изпълнява.</summary>
@@ -665,7 +665,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
             """;
         command.Parameters.AddWithValue("@schema", table.Schema);
         command.Parameters.AddWithValue("@table", table.Name);
-        return Convert.ToInt64(await command.ExecuteScalarAsync(lifetime.Token), CultureInfo.InvariantCulture) != 0;
+        return Convert.ToInt64(await command.LoggedAsync(run => run.ExecuteScalarAsync(lifetime.Token)), CultureInfo.InvariantCulture) != 0;
     }
 
     public async Task ChangeEngineAsync(SqlTable table, TableChange change)
@@ -700,10 +700,10 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         await using var command = connection.CreateCommand();
         // Чакащ ALTER спира и всички следващи заявки към таблицата, затова чака кратко, ако тя е заета.
         command.CommandText = "SET SESSION lock_wait_timeout = 10";
-        await command.ExecuteNonQueryAsync(token);
+        await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
         command.CommandText = sql;
         command.CommandTimeout = 0;
-        await command.ExecuteNonQueryAsync(token);
+        await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
     }
 
     public override StructureRules Structure => StructureRules.MySql;
@@ -713,10 +713,10 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         await using var connection = await OpenStrictAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = "SET SESSION sql_quote_show_create = 1";
-        await command.ExecuteNonQueryAsync(lifetime.Token);
+        await command.LoggedAsync(run => run.ExecuteNonQueryAsync(lifetime.Token));
         command.CommandText = $"SHOW CREATE TABLE {Quote(table.Schema)}.{Quote(table.Name)}";
         string sql;
-        await using (var reader = await command.ExecuteReaderAsync(lifetime.Token))
+        await using (var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(lifetime.Token)))
         {
             if (!await reader.ReadAsync(lifetime.Token) || reader.GetName(1) != "Create Table")
                 throw new InvalidOperationException(Tr("Това е изглед. Структурата му се определя от неговата заявка."));
@@ -732,7 +732,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         command.Parameters.AddWithValue("@schema", table.Schema);
         command.Parameters.AddWithValue("@table", table.Name);
         Dictionary<string, string> collations = [];
-        await using (var reader = await command.ExecuteReaderAsync(lifetime.Token))
+        await using (var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(lifetime.Token)))
             while (await reader.ReadAsync(lifetime.Token))
                 collations[reader.GetString(0)] = reader.IsDBNull(1) ? "" : reader.GetString(1);
         return MySqlStructure.Parse(sql, collations.GetValueOrDefault("", ""), collations);
@@ -746,7 +746,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         // По-новите MariaDB дават цялото име, например utf8mb4_uca1400_ai_ci, в отделна колона.
         command.CommandText = "SELECT * FROM information_schema.COLLATION_CHARACTER_SET_APPLICABILITY";
         SortedSet<string> names = new(StringComparer.Ordinal);
-        await using var reader = await command.ExecuteReaderAsync(lifetime.Token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(lifetime.Token));
         var column = Enumerable.Range(0, reader.FieldCount).FirstOrDefault(index => reader.GetName(index) == "FULL_COLLATION_NAME");
         while (await reader.ReadAsync(lifetime.Token))
             if (!reader.IsDBNull(column))
@@ -769,7 +769,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
                 $"WHERE OCTET_LENGTH(CONVERT({Quote(column)} USING utf8mb4)) > CHAR_LENGTH({Quote(column)}) LIMIT 200";
             try
             {
-                await using var reader = await command.ExecuteReaderAsync(linked.Token);
+                await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(linked.Token));
                 while (await reader.ReadAsync(linked.Token))
                 {
                     if (MySqlStructure.WrongCharset(reader.GetString(0)) is not { } sample)
@@ -794,7 +794,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = @schema";
         command.Parameters.AddWithValue("@schema", schema);
-        return await command.ExecuteScalarAsync(lifetime.Token) as string ?? "";
+        return await command.LoggedAsync(run => run.ExecuteScalarAsync(lifetime.Token)) as string ?? "";
     }
 
     public Task ChangeDatabaseAsync(StructurePlan plan)
@@ -810,7 +810,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         await connection.OpenAsync(lifetime.Token);
         await using var command = connection.CreateCommand();
         command.CommandText = "SELECT @@GLOBAL.collation_server";
-        var server = await command.ExecuteScalarAsync(lifetime.Token) as string ?? "";
+        var server = await command.LoggedAsync(run => run.ExecuteScalarAsync(lifetime.Token)) as string ?? "";
         return server.StartsWith("utf8mb4", StringComparison.Ordinal) ? server
             : new[] { "utf8mb4_unicode_ci", "utf8_unicode_ci" }.FirstOrDefault(collations.Contains) ?? server;
     }
@@ -897,7 +897,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
     private async Task<long> ExecuteOneAsync(MySqlConnection connection, MySqlTransaction transaction, SqlStatement statement)
     {
         await using var command = Command(connection, transaction, statement);
-        if (await command.ExecuteNonQueryAsync(lifetime.Token) != 1)
+        if (await command.LoggedAsync(run => run.ExecuteNonQueryAsync(lifetime.Token)) != 1)
             throw new InvalidOperationException(NotAffected);
         return command.LastInsertedId;
     }

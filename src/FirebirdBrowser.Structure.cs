@@ -176,7 +176,7 @@ internal sealed partial class FirebirdBrowser
             foreach (var sql in statements)
             {
                 await using var command = Command(connection, transaction, sql);
-                await command.ExecuteNonQueryAsync(token);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
             }
             await transaction.CommitAsync(CancellationToken.None);
             return true;

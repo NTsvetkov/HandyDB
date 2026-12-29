@@ -97,7 +97,7 @@ internal partial class SqliteBrowser
         command.CommandText = sql;
         foreach (var (name, value) in parameters)
             command.Parameters.AddWithValue(name, value);
-        await command.ExecuteNonQueryAsync(token);
+        await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
     }
 
     private bool IsSmall => AccessCache.InMemory(path) || new FileInfo(path).Length <= CountLimit;
@@ -173,7 +173,7 @@ internal partial class SqliteBrowser
         var columns = string.Join(", ", names);
         await using var command = connection.CreateCommand();
         command.CommandText = $"SELECT {columns} FROM main.{Quote(table.Name)}{(table.Hidden is null ? "" : $" ORDER BY {table.Hidden}")}";
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         var statement = reader.Handle!;
         long rows = 0;
         var length = 0;
@@ -501,7 +501,7 @@ internal partial class SqliteBrowser
                     var columns = string.Join(", ", (part.Hidden is null ? [] : new[] { part.Hidden }).Concat(part.Columns.Select(Quote)));
                     await using var command = connection.CreateCommand();
                     command.CommandText = $"INSERT INTO main.{Quote(part.Name)} ({columns}) SELECT {columns} FROM {From}.{Quote(part.Name)}";
-                    var written = await command.ExecuteNonQueryAsync(token);
+                    var written = await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                     rows += table.Virtual ? 0 : written;
                 }
                 if (table.Counter is { } next)

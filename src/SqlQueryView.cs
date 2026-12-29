@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
+using Avalonia.VisualTree;
 
 namespace HandyDb;
 
@@ -27,7 +28,10 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
     private readonly Button cancel = Ui.Button(Tr("Прекъсни"), Ui.Icons.Stop);
     private readonly TextBlock status = Ui.MutedText("");
     private readonly Button copy = Ui.Button(Tr("Копирай"), Ui.Icons.Copy, tip: "Ctrl+C");
+    private readonly Button edit = Ui.Button(Tr("Редактирай"), Ui.Icons.Edit,
+        tip: Tr("Редовете могат да се променят, когато заявката е към една таблица и в нея е първичният ѝ ключ · F2 или двоен клик върху клетка"));
     private readonly TabControl results;
+    private bool opening;
     private readonly StackPanel messages = new() { Spacing = 6, Margin = new Thickness(12, 8) };
     private readonly TabItem messagesTab = Ui.Tab(Tr("Съобщения"), null, result: true);
     private CancellationTokenSource? running;
@@ -51,7 +55,15 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
     private readonly ContentControl context = new();
 
     /// <summary>Показва дали записът е разрешен, след като се смени.</summary>
-    public void ShowContext() => context.Content = Ui.Context($"{schema} · {Browser.Name}", Ui.WriteChip(Browser));
+    public void ShowContext()
+    {
+        context.Content = Ui.Context($"{schema} · {Browser.Name}", Ui.WriteChip(Browser));
+        if (Browser.AllowWrites)
+            return;
+        foreach (var view in Results.Where(view => view.Edit is not null))
+            Fill(view, view.Result with { Rows = view.Editor.StoredRows });
+        ShowActions();
+    }
 
     /// <param name="changed">Обновява дървото и отворените табове след запис.</param>
     public SqlQueryView(SqlBrowser browser, string schema, Func<Task>? changed = null)
@@ -65,20 +77,26 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
         copy.IsVisible = false;
         copy.Click += async (_, _) =>
         {
-            if (results!.SelectedItem is TabItem { Content: TableEditor table })
-                await table.CopySelection();
+            if (Selected is { } shown)
+                await shown.Editor.CopySelection();
         };
         var export = CsvExport.Button(status, Tr("Изпълнява заявката отново и записва всички редове във файл"), () =>
-            results!.SelectedItem is TabItem { Content: TableEditor { Tag: string statement } }
+            Selected?.Statement is { } statement
                 ? (Tr("заявка"), (delimiter, path, progress, token) => Browser.ExportAsync(schema, statement, delimiter, path, progress, token), null) : null);
         export.IsVisible = false;
-        var extras = Ui.Row(copy, export);
+        edit.IsVisible = false;
+        edit.Click += async (_, _) =>
+        {
+            if (Selected is { } shown)
+                await EditAsync(shown);
+        };
+        var extras = Ui.Row(edit, copy, export);
         extras.Margin = new Thickness(0, 0, 10, 0);
         results = Ui.Tabs(extras, results: true);
         results.SelectionChanged += (_, _) =>
         {
-            copy.IsVisible = results.SelectedItem is TabItem { Content: TableEditor };
-            export.IsVisible = results.SelectedItem is TabItem { Content: TableEditor { Tag: string } };
+            ShowActions();
+            export.IsVisible = Selected?.Statement is not null;
         };
         var toolbar = Ui.Toolbar(Ui.Tools(run, cancel, format, history, files, Ui.MutedText(Tr("Ctrl+Enter или F5"))),
             context);
@@ -370,7 +388,8 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
         }
     }
 
-    public Task SaveAsync() => SaveFileAsync();
+    /// <summary>В редактиран резултат записва редовете, а иначе текста.</summary>
+    public Task SaveAsync() => Selected is { Edit: not null, IsKeyboardFocusWithin: true } view ? view.Editor.SaveAsync() : SaveFileAsync();
 
     /// <summary>Записва текста във файла му. Ако още няма файл или choose е true, първо пита къде.</summary>
     public async Task<bool> SaveFileAsync(bool choose = false)
@@ -436,6 +455,40 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
 
     private bool HasUnsavedQuery => editor.Text.Trim() is { Length: > 0 } text && text != inHistory;
 
+    /// <summary>В резултат от заявка има променени редове, които още не са записани.</summary>
+    public bool HasUnsavedRows => Results.Any(view => view.Editor.IsSaving || view.Editor.CountChanges() > 0);
+
+    /// <summary>Пита за променените редове в резултатите. Връща true, ако са записани или вече не са нужни.</summary>
+    public async Task<bool> CloseRowsAsync()
+    {
+        foreach (var view in Results.Where(view => view.Editor.IsSaving || view.Editor.CountChanges() > 0).ToArray())
+        {
+            Show(view);
+            if (!await view.Editor.CloseAsync())
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>Записва променените редове, без да пита за тях, а после и файла.</summary>
+    public async Task<bool> SaveAllAsync()
+    {
+        foreach (var view in Results.Where(view => view.Editor.IsSaving || view.Editor.CountChanges() > 0).ToArray())
+        {
+            Show(view);
+            if (!await view.Editor.SaveChangesAsync())
+                return false;
+        }
+        return !HasUnsavedFile || await SaveFileAsync();
+    }
+
+    // Въпросът се отнася за видимия резултат, а и редакторът пита само когато е в прозореца.
+    private void Show(ResultView view)
+    {
+        results.SelectedItem = results.Items.OfType<TabItem>().Single(tab => tab.Content == view);
+        results.UpdateLayout();
+    }
+
     /// <summary>Изпълнената заявка остава в историята. За друг текст пита, защото затварянето го губи.</summary>
     public async Task<bool> CloseAsync()
     {
@@ -444,6 +497,8 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
             status.Text = Tr("Още се записва. Изчакай или натисни „Прекъсни“, за да видиш какво е останало.");
             return false;
         }
+        if (!await CloseRowsAsync())
+            return false;
         if (file is not null)
         {
             if (await CloseFileAsync())
@@ -462,7 +517,8 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
     /// <summary>Изпълнява избраното или целия текст. Четенето минава през защитена сесия, а за всичко останало се иска потвърждение.</summary>
     public async Task RunAsync()
     {
-        if (running is not null)
+        // Новото изпълнение маха резултатите.
+        if (running is not null || opening || !await CloseRowsAsync() || running is not null)
             return;
         completion?.Hide();
         var sql = editor.SelectionLength > 0 ? editor.SelectedText : editor.Text;
@@ -474,6 +530,7 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
 
         using var request = new CancellationTokenSource();
         running = request;
+        QueryLog.Typed = sql;
         run.IsEnabled = false;
         cancel.IsEnabled = true;
         status.Text = Tr("Изпълнение…");
@@ -730,12 +787,107 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
         Text = text, TextWrapping = TextWrapping.Wrap
     });
 
-    private Control ResultGrid(SqlQueryResult result, string? statement)
+    /// <summary>Един резултат: таблицата, а докато се редактира, и бутоните над нея.</summary>
+    private sealed class ResultView(SqlQueryResult result, string? statement) : UserControl
+    {
+        public SqlQueryResult Result { get; set; } = result;
+        /// <summary>Заявката, която може да се изпълни отново. Null, когато резултатът е от запис.</summary>
+        public string? Statement { get; } = statement;
+        public TableEditor Editor { get; set; } = null!;
+        public QueryEdit? Edit { get; set; }
+    }
+
+    private IEnumerable<ResultView> Results => results.Items.OfType<TabItem>().Select(tab => tab.Content).OfType<ResultView>();
+
+    private ResultView? Selected => (results.SelectedItem as TabItem)?.Content as ResultView;
+
+    private void ShowActions()
+    {
+        edit.IsVisible = copy.IsVisible = Selected is { Edit: null };
+    }
+
+    private ResultView ResultGrid(SqlQueryResult result, string? statement)
+    {
+        var view = new ResultView(result, statement);
+        Fill(view, result);
+        return view;
+    }
+
+    /// <summary>Показва редовете само за преглед.</summary>
+    private void Fill(ResultView view, SqlQueryResult result)
     {
         var model = new DemoTable(Browser.Name, schema, "SQL",
             result.Columns.Select((name, index) => new Column(name, Numeric: result.Numeric?[index] == true)).ToArray(), []);
-        var grid = new TableEditor(model, readOnly: true, hostStatus: status) { Tag = statement };
+        var grid = new TableEditor(model, readOnly: true, hostStatus: status);
         grid.ShowLivePage(new SqlPage(result.Rows, false), 0, null, false);
-        return grid;
+        // Опитът за редакция я започва или казва защо не може.
+        grid.AddHandler(KeyDownEvent, async (_, e) =>
+        {
+            if (e.Key == Key.F2 && e.KeyModifiers == KeyModifiers.None)
+                await EditAsync(view, start: true);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        grid.AddHandler(DoubleTappedEvent, async (_, e) =>
+        {
+            if ((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true) is not null)
+                await EditAsync(view, start: true);
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
+        (view.Result, view.Editor, view.Edit, view.Content) = (result, grid, null, grid);
+    }
+
+    /// <summary>Отключва редовете на резултата, ако те могат да се намерят в таблицата си.</summary>
+    /// <param name="start">Отваря и избраната клетка.</param>
+    private async Task EditAsync(ResultView view, bool start = false)
+    {
+        if (opening || running is not null || view.Edit is not null)
+            return;
+        opening = true;
+        status.Text = Tr("Подготвям редовете за промяна…");
+        try
+        {
+            if (view.Statement is not { } statement)
+                throw new InvalidOperationException(Tr("Променя се само резултат от отделна заявка SELECT."));
+            var open = await QueryEdit.OpenAsync(Browser, schema, statement, view.Result,
+                async place => knownTables.GetValueOrDefault(place) ?? (knownTables[place] = await Browser.TablesAsync(place))!);
+            // Докато се чете, записът може да е забранен или табът да е затворен.
+            if (!Browser.AllowWrites)
+                throw new InvalidOperationException(Browser.NoWrites);
+            if (!Results.Contains(view))
+                return;
+
+            var saver = new RowSaver(view, open.Table, open.Columns, status);
+            var before = view.Editor;
+            var editing = new TableEditor(new DemoTable(Browser.Name, open.Table.Schema, open.Table.Name, open.Shown, []),
+                rows => open.SaveAsync(rows, saver.SaveAsync), primary: open.Primary, hostStatus: status,
+                deleteLive: rows => open.DeleteAsync(rows, saver.DeleteAsync), commitLive: batch => open.CommitAsync(batch, saver.CommitAsync),
+                collecting: AppSettings.Current.CollectChanges, fixedRows: true);
+            var bar = Ui.Toolbar(editing.Buttons, null);
+            DockPanel.SetDock(bar, Dock.Top);
+            (view.Editor, view.Edit, view.Content) = (editing, open, new DockPanel { Children = { bar, editing } });
+            editing.ShowLivePage(new SqlPage(open.Rows, false), 0, null, false);
+            editing.SelectAs(before);
+            ShowActions();
+            var hint = Tr($"Промените отиват в {open.Table.Schema}.{open.Table.Name}.") +
+                (open.Locked is { Length: > 0 } locked ? " " + Tr($"Заключени колони: {string.Join(", ", locked)}.") : "");
+            status.Text = hint;
+            if (Selected != view)
+                return;
+            // Новата таблица влиза в прозореца едва след подреждането.
+            UpdateLayout();
+            editing.FocusGrid();
+            if (start && !editing.Edit() && open.Primary[editing.SelectedColumn])
+                status.Text = Tr("Ключът не се променя оттук.") + " " + hint;
+        }
+        catch (OperationCanceledException)
+        {
+            status.Text = Tr("Връзката е затворена.");
+        }
+        catch (Exception error) when (error is System.Data.Common.DbException or InvalidOperationException or FormatException or OverflowException)
+        {
+            status.Text = error.Message;
+        }
+        finally
+        {
+            opening = false;
+        }
     }
 }

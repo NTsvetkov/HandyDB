@@ -57,7 +57,7 @@ internal sealed class DatabaseListView : ObjectListView<DatabaseSummary>
         foreach (var name in All.Select(item => item.Name).ToArray())
         {
             Status.Text = Tr($"Размер на {name}…");
-            var bytes = (await Browser.SummariesAsync(name, details: true, token)).Sum(table => table.Bytes ?? 0);
+            var bytes = (await Browser.SummariesAsync(name, details: true, token)).Sum(table => table.OfParts ? 0 : table.Bytes ?? 0);
             token.ThrowIfCancellationRequested();
             All = All.Select(item => item.Name == name ? item with { Bytes = bytes } : item).ToArray();
             Show();

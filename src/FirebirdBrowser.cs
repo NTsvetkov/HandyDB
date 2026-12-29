@@ -304,7 +304,7 @@ internal sealed partial class FirebirdBrowser : SqlBrowser
         if (filters is not { Conditions.Count: > 0 })
             return "";
         // Стойностите са в текста на заявката, защото при параметър сървърът отказва търсен текст, по-дълъг от колоната.
-        return " WHERE (" + string.Join(filters.MatchAny ? " OR " : " AND ", filters.Conditions.Select(filter =>
+        return " WHERE (" + filters.Join(filters.Conditions.Select(filter =>
         {
             var column = columns[filter.Column];
             var name = Field(column);
@@ -372,7 +372,7 @@ internal sealed partial class FirebirdBrowser : SqlBrowser
             if (facts!.Version >= 4)
             {
                 await using (var described = Command(connection, transaction, sql))
-                await using (var reader = await described.ExecuteReaderAsync(CommandBehavior.SchemaOnly, token))
+                await using (var reader = await described.LoggedAsync(run => run.ExecuteReaderAsync(CommandBehavior.SchemaOnly, token)))
                     numbers.Value = Enumerable.Range(0, reader.FieldCount).Select(index => IsNumeric(reader.GetDataTypeName(index))).ToArray();
                 await BindWideAsync(connection, transaction, token);
             }
@@ -386,7 +386,7 @@ internal sealed partial class FirebirdBrowser : SqlBrowser
         foreach (var type in new[] { "TIME ZONE", "DECFLOAT", "INT128" })
         {
             await using var bind = Command(connection, transaction, $"SET BIND OF {type} TO VARCHAR");
-            await bind.ExecuteNonQueryAsync(token);
+            await bind.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
         }
     }
 
@@ -469,7 +469,7 @@ internal sealed partial class FirebirdBrowser : SqlBrowser
                     "Ако мрежата е твоя и ѝ имаш доверие, избери „Редактирай връзката“ и отметни „Позволи връзка без шифроване“."));
             checkEncryption = false;
         }
-        var connection = new FbConnection(new FbConnectionStringBuilder(connectionString) { Charset = wanted }.ConnectionString);
+        var connection = new FbConnection(new FbConnectionStringBuilder(connectionString) { Charset = wanted }.ConnectionString).Named(Name);
         try
         {
             await connection.OpenAsync(token);
@@ -564,7 +564,7 @@ internal sealed partial class FirebirdBrowser : SqlBrowser
     {
         await using var command = Command(connection, transaction, sql);
         List<T> rows = [];
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         while (await reader.ReadAsync(token))
             rows.Add(read(reader));
         return rows;

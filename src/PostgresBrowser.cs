@@ -116,14 +116,19 @@ internal sealed partial class PostgresBrowser : SqlBrowser
         return await ReadAsync($"""
             SELECT c.relname, c.relkind::text,
                 {(details ? "CASE WHEN c.relkind IN ('r', 'p', 'm') AND c.reltuples > 0 THEN c.reltuples::bigint END" : "NULL::bigint")},
-                {(details ? "CASE WHEN c.relkind IN ('r', 'm') THEN pg_total_relation_size(c.oid) END" : "NULL::bigint")}
+                {(details ? """
+                    CASE WHEN c.relkind IN ('r', 'm') THEN pg_total_relation_size(c.oid) WHEN c.relkind = 'p' THEN (
+                        WITH RECURSIVE parts AS (SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = c.oid
+                            UNION ALL SELECT i.inhrelid FROM pg_inherits i JOIN parts ON i.inhparent = parts.inhrelid)
+                        SELECT COALESCE(sum(pg_total_relation_size(inhrelid)), 0)::bigint FROM parts) END
+                    """ : "NULL::bigint")}
             FROM {Tables} WHERE n.nspname = @schema ORDER BY c.relname
             """, reader =>
             {
                 var kind = reader.GetString(1);
                 return new SqlTableSummary(new SqlTable(this, schema, reader.GetString(0)), kind == "v",
                     kind switch { "p" => Tr("разделена"), "m" => Tr("мат. изглед"), "f" => Tr("външна"), _ => Tr("таблица") },
-                    reader.IsDBNull(2) ? null : reader.GetInt64(2), reader.IsDBNull(3) ? null : reader.GetInt64(3), Approximate: true);
+                    reader.IsDBNull(2) ? null : reader.GetInt64(2), reader.IsDBNull(3) ? null : reader.GetInt64(3), Approximate: true) { OfParts = kind == "p" };
             }, linked.Token, [("schema", schema)], timeout: 120);
     }
 
@@ -269,7 +274,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
                 _ => throw new ArgumentOutOfRangeException(nameof(filters))
             };
         });
-        return " WHERE (" + string.Join(filters.MatchAny ? " OR " : " AND ", clauses) + ")";
+        return " WHERE (" + filters.Join(clauses) + ")";
     }
 
     private static bool FitsInteger(SqlColumn column, decimal number)
@@ -285,7 +290,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
         await using var command = connection.CreateCommand();
         command.CommandTimeout = 120;
         command.CommandText = $"SELECT count(*) FROM {Quote(table.Schema)}.{Quote(table.Name)} AS t" + Where(command, columns, filters);
-        return (long)(await command.ExecuteScalarAsync(linked.Token))!;
+        return (long)(await command.LoggedAsync(run => run.ExecuteScalarAsync(linked.Token)))!;
     }
 
     public override async Task<long?> EstimateAsync(SqlTable table, CancellationToken cancellationToken)
@@ -378,7 +383,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
                 Run = async sql =>
                 {
                     await using var command = new NpgsqlCommand(sql, connection, transaction);
-                    await command.ExecuteNonQueryAsync(token);
+                    await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 },
                 DependsOnOthers = error => error is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation or PostgresErrorCodes.ForeignKeyViolation or
                     PostgresErrorCodes.RestrictViolation or PostgresErrorCodes.ExclusionViolation },
@@ -394,7 +399,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
                 command.AllResultTypesAreUnknown = true;
                 foreach (var (name, value) in statement.Parameters)
                     command.Parameters.Add(new NpgsqlParameter(name, NpgsqlDbType.Unknown) { Value = value ?? DBNull.Value });
-                await using var reader = await command.ExecuteReaderAsync(token);
+                await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
                 List<string?[]> rows = [];
                 while (await reader.ReadAsync(token))
                     rows.Add(Enumerable.Range(0, reader.FieldCount).Select(index => reader.IsDBNull(index) ? null : Text(reader, index)).ToArray());
@@ -437,7 +442,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
     private async Task<NpgsqlConnection> OpenAsync(string? queryIn, CancellationToken token, bool write = false, bool transfer = false)
     {
         var connection = new NpgsqlConnection(queryIn is null && !transfer ? connectionString
-            : new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false, CommandTimeout = transfer ? 0 : 15 }.ConnectionString);
+            : new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false, CommandTimeout = transfer ? 0 : 15 }.ConnectionString).Named(Name);
         try
         {
             await connection.OpenAsync(token);
@@ -450,7 +455,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
             // По-старите сървъри иначе съкращават числата с плаваща запетая и сравнението при запис не ги намира.
             if (connection.PostgreSqlVersion.Major < 12)
                 setup.CommandText += "; SET extra_float_digits = 3";
-            await setup.ExecuteNonQueryAsync(token);
+            await setup.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
             return connection;
         }
         catch
@@ -476,7 +481,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
         foreach (var (name, value) in parameters ?? [])
             command.Parameters.AddWithValue(name, value);
         List<T> rows = [];
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         while (await reader.ReadAsync(token))
             rows.Add(read(reader));
         return rows;

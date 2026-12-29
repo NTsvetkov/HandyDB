@@ -6,6 +6,30 @@
 The text under each version is also used for its description in [Releases](https://github.com/NTsvetkov/HandyDB/releases). Handy DB shows it when there is a newer version,
 so the `**Български**` and `**English**` lines must stay exactly as they are.
 
+## Предстои / Unreleased
+
+**Български**
+
+- Размерът на всяка таблица се вижда вдясно от името ѝ в дървото, заедно с индексите. SQLite, Access и Firebird не го дават за отделна таблица.
+- Един клик върху таблица показва структурата ѝ в един общ таб, който се сменя със следващата. Двоен клик върху таба го задържа, а двоен клик върху таблицата отваря данните ѝ както досега. Изключва се от настройките.
+- Ограниченията `CHECK`, например `c = a + b`, са в отделен раздел на структурата. Досега бяха под индексите и лесно се пропускаха.
+- Наличните външни ключове са разделени по колони: име, колони, таблица и какво става при изтриване и промяна.
+- Бутонът **Заявки** показва всички заявки, които минават в сесията, с времето и грешките им. Списъкът е само в паметта, а в заявка с парола текстовете са скрити.
+- При много отворени табове има стрелки за превъртане, а менюто с десен бутон върху таб затваря останалите или всички вдясно.
+- Редовете в резултат от SQL заявка се променят и изтриват направо там, с бутона **Редактирай**, F2 или двоен клик. Заявката трябва да е към една таблица и в нея да е първичният ѝ ключ, а когато не може, програмата казва защо.
+- Програмата се отваря със същия размер и на същото място на екрана, както е затворена.
+
+**English**
+
+- The size of each table, including its indexes, is shown to the right of its name in the tree. SQLite, Access and Firebird do not report it per table.
+- Clicking a table shows its structure in one shared tab that changes with the next table. Double-click the tab to keep it; double-clicking the table still opens its data. You can turn this off in the settings.
+- `CHECK` constraints such as `c = a + b` have their own section in the structure. They used to be below the indexes and were easy to miss.
+- Existing foreign keys are split into columns: name, columns, table, and what happens on delete and update.
+- The **Queries** button shows all queries sent during the session, with their time and errors. The list is kept in memory only, and text values are hidden in queries with a password.
+- When many tabs are open there are arrows to scroll them, and the right-click menu of a tab closes the others or all to the right.
+- Rows in an SQL query result can be changed and deleted right there, with the **Edit** button, F2 or a double-click. The query must read a single table and include its primary key; when editing is not possible, the program says why.
+- The program opens with the same size and in the same place on the screen as when it was closed.
+
 ## 1.2.0 (2026-12-29)
 
 **Български**

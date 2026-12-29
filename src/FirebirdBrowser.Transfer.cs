@@ -156,7 +156,7 @@ internal sealed partial class FirebirdBrowser
     {
         await using var command = Command(connection, transaction, source.Select);
         command.FetchSize = 1000;
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         var columns = source.Columns;
         while (await reader.ReadAsync(token))
         {
@@ -432,7 +432,7 @@ internal sealed partial class FirebirdBrowser
                 foreach (var sql in await DropSqlAsync(connection, transaction, filler.Created.Where(there.Contains).ToArray(), token))
                 {
                     await using var command = Command(connection, transaction, sql);
-                    await command.ExecuteNonQueryAsync(token);
+                    await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 }
                 await transaction.CommitAsync(CancellationToken.None);
                 return true;
@@ -588,7 +588,7 @@ internal sealed partial class FirebirdBrowser
             try
             {
                 await using (var run = Command(connection, await BeginAsync(), sql))
-                    await run.ExecuteNonQueryAsync(token);
+                    await run.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 await current!.CommitAsync(token);
                 await EndAsync();
                 Triggers += command.Kind == "TRIGGER" ? 1 : 0;
@@ -668,7 +668,7 @@ internal sealed partial class FirebirdBrowser
                 try
                 {
                     await using (grant)
-                        await grant.ExecuteNonQueryAsync(token);
+                        await grant.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                     await current!.CommitAsync(token);
                     await EndAsync();
                 }
@@ -708,7 +708,7 @@ internal sealed partial class FirebirdBrowser
                 command.Parameters.AddWithValue($"@p{index}", value);
             try
             {
-                await command.ExecuteNonQueryAsync(token);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
             }
             catch (FbException error) when (!token.IsCancellationRequested)
             {
@@ -723,7 +723,7 @@ internal sealed partial class FirebirdBrowser
             command.CommandTimeout = 0;
             try
             {
-                await command.ExecuteNonQueryAsync(token);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 return null;
             }
             catch (FbException error) when (!token.IsCancellationRequested && connection.State == System.Data.ConnectionState.Open)

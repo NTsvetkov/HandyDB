@@ -102,7 +102,7 @@ internal sealed partial class MySqlBrowser
             foreach (var sql in plan.Statements.Prepend("SET SESSION lock_wait_timeout = 10"))
             {
                 command.CommandText = sql;
-                await command.ExecuteNonQueryAsync(linked.Token);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(linked.Token));
             }
         }
         catch (Exception error) when (error is MySqlException or OperationCanceledException && !lifetime.IsCancellationRequested)

@@ -53,6 +53,9 @@ internal sealed partial class TableEditor : UserControl, ISaves
     private readonly Func<int, Task<bool>>? pageLive;
     private readonly bool[] primary;
     private readonly bool readOnly;
+    // Резултат от заявка: редовете се променят и изтриват, но нови се добавят само в самата таблица.
+    private readonly bool fixedRows;
+    private bool Sortable => sortLive is not null || !readOnly && saveLive is null;
     private readonly Func<RowBatch, Task<bool>>? commitLive;
     private readonly TextBlock saveLabel = Ui.Text(Tr("Запиши"));
     private readonly Button discard = Ui.Button(Tr("Откажи всички"), tip: Tr("Връща всички редове, както са в базата"));
@@ -74,8 +77,9 @@ internal sealed partial class TableEditor : UserControl, ISaves
     public TableEditor(DemoTable table, Func<DemoRow[], Task<bool>>? saveLive = null,
         Func<int, Task>? sortLive = null, bool[]? primary = null, bool readOnly = false,
         TextBlock? hostStatus = null, Func<DemoRow[], Task<bool>>? deleteLive = null,
-        Func<int, Task<bool>>? pageLive = null, Func<RowBatch, Task<bool>>? commitLive = null, bool collecting = false, string? cannotCollect = null)
+        Func<int, Task<bool>>? pageLive = null, Func<RowBatch, Task<bool>>? commitLive = null, bool collecting = false, string? cannotCollect = null, bool fixedRows = false)
     {
+        this.fixedRows = fixedRows;
         this.table = table;
         this.readOnly = readOnly;
         this.saveLive = saveLive;
@@ -182,7 +186,8 @@ internal sealed partial class TableEditor : UserControl, ISaves
         var hosted = saveLive is not null || readOnly;
         if (!readOnly)
         {
-            AddButton(Tr("Нов ред"), Ui.Icons.Plus, Insert, tip: "Insert");
+            if (!fixedRows)
+                AddButton(Tr("Нов ред"), Ui.Icons.Plus, Insert, tip: "Insert");
             var save = AddButton(Tr("Запиши"), Ui.Icons.Save, SaveCommand, primaryAction: true);
             save.Content = Ui.Row(Ui.Icon(Ui.Icons.Save), saveLabel);
             void Explain() => ToolTip.SetTip(save, Collecting ? Tr("Commit: всички промени в таба минават заедно в една транзакция. При грешка не се записва нищо · Ctrl+S")
@@ -194,7 +199,8 @@ internal sealed partial class TableEditor : UserControl, ISaves
                 Buttons.Children.Add(discard);
                 Buttons.Children.Add(CollectButton(cannotCollect, Explain));
             }
-            AddButton(Tr("Дублирай"), null, Duplicate, tip: "Ctrl+D");
+            if (!fixedRows)
+                AddButton(Tr("Дублирай"), null, Duplicate, tip: "Ctrl+D");
             AddButton(Tr("Изтрий ред"), Ui.Icons.Delete, DeleteRows, tip: Tr("Delete при избрани цели редове или Ctrl+Delete"));
             AddButton(Tr("Задай NULL"), null, () => { SetNull(); return Task.CompletedTask; }, tip: Tr("Delete при избрани клетки"));
         }
@@ -244,13 +250,13 @@ internal sealed partial class TableEditor : UserControl, ISaves
                 HorizontalContentAlignment = AlignsRight(index) ? HorizontalAlignment.Right : HorizontalAlignment.Left,
                 BorderThickness = new Thickness(0, 0, 1, 0), FontWeight = FontWeight.SemiBold
             };
-            ToolTip.SetTip(button, readOnly && sortLive is null
+            ToolTip.SetTip(button, !Sortable
                 ? Tr("Щракване: избор на колона · Shift+щракване: диапазон")
                 : Tr("Щракване: сортиране нагоре, надолу или без · Ctrl/Shift+щракване: избор на колони"));
             button.AddHandler(PointerPressedEvent, (_, e) =>
             {
                 if (saving || pageRows.Count == 0 || !e.GetCurrentPoint(button).Properties.IsLeftButtonPressed ||
-                    (!(readOnly && sortLive is null) &&
+                    (Sortable &&
                      (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) == 0))
                     return;
                 AcceptCell();
@@ -265,7 +271,7 @@ internal sealed partial class TableEditor : UserControl, ISaves
             }, RoutingStrategies.Tunnel);
             button.Click += async (_, _) =>
             {
-                if ((readOnly && sortLive is null) || !CanChangePage())
+                if (!Sortable || !CanChangePage())
                     return;
 
                 if (sortLive is not null)
@@ -761,10 +767,36 @@ internal sealed partial class TableEditor : UserControl, ISaves
 
     public void FocusGrid() => grid.Focus();
 
+    /// <summary>Редовете, както са в базата, без незаписаните промени.</summary>
+    public string?[][] StoredRows => [.. pageRows.Where(row => !row.IsNew).Select(row => row.Values)];
+
+    public int SelectedColumn => current.Column;
+
+    /// <summary>Избира същата клетка, както в другата таблица.</summary>
+    public void SelectAs(TableEditor other)
+    {
+        if (pageRows.Count > 0)
+            Select(new Cell(Math.Min(other.current.Row, pageRows.Count - 1), Math.Min(other.current.Column, table.Columns.Length - 1)));
+    }
+
+    /// <summary>Започва редакцията на избраната клетка. Връща false, ако тя е заключена.</summary>
+    public bool Edit()
+    {
+        if (saving || picking || editing is not null || pageRows.Count == 0 || !CanEdit(current))
+            return false;
+        if (table.Columns[current.Column].Multiline)
+            OpenLongEditor();
+        else
+            StartEdit(Shown(pageRows[current.Row], current.Column) ?? "");
+        return true;
+    }
+
     private void Report(string message) => status.Text = message.Length > 0 ? message : Hint;
 
     public string Hint => readOnly
         ? Tr("Влачене или Shift + стрелки избира диапазон · Ctrl+C копира")
+        : fixedRows ? Collecting ? Tr("Enter следващо поле · Esc отмяна · Delete NULL или отбелязване за изтриване · Ctrl+S записва всички промени заедно")
+            : Tr("Enter следващо поле, запис на последното · Esc отмяна · Delete NULL или изтриване на избрани редове")
         : Collecting ? Tr("Insert нов ред · Enter следващо поле · Esc отмяна · Delete NULL или отбелязване за изтриване · Ctrl+S записва всички промени заедно")
         : Tr("Insert нов ред · Enter следващо поле, запис на последното · Esc отмяна · Delete NULL или изтриване на избрани редове");
 
@@ -857,13 +889,16 @@ internal sealed partial class TableEditor : UserControl, ISaves
             ToggleForm();
             return;
         }
-        if (pageRows.Count == 0 && (readOnly || e.Key is not (Key.Insert or Key.Down)))
+        if (pageRows.Count == 0 && (readOnly || fixedRows || e.Key is not (Key.Insert or Key.Down)))
             return;
 
         if (!readOnly && editing is null && e.KeyModifiers == KeyModifiers.Control && e.Key is (Key.D or Key.Delete))
         {
             e.Handled = true;
-            await (e.Key == Key.D ? Duplicate() : DeleteRows());
+            if (e.Key == Key.Delete)
+                await DeleteRows();
+            else if (!fixedRows)
+                await Duplicate();
             return;
         }
 
@@ -873,7 +908,7 @@ internal sealed partial class TableEditor : UserControl, ISaves
 
         switch (e.Key)
         {
-            case Key.Insert when !readOnly:
+            case Key.Insert when !readOnly && !fixedRows:
                 e.Handled = true;
                 await Insert();
                 break;
@@ -902,7 +937,7 @@ internal sealed partial class TableEditor : UserControl, ISaves
                 else if (current.Row < pageRows.Count - 1)
                     Select(new Cell(current.Row + 1, FirstEditable(pageRows[current.Row + 1].IsNew)));
                 break;
-            case Key.Down when !readOnly && !shift && current.Row >= pageRows.Count - 1:
+            case Key.Down when !readOnly && !fixedRows && !shift && current.Row >= pageRows.Count - 1:
                 e.Handled = true;
                 await Insert();
                 break;

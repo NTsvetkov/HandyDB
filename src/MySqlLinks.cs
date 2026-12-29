@@ -266,7 +266,7 @@ internal sealed partial class MySqlBrowser
         await using var command = source.CreateCommand();
         command.CommandTimeout = 0;
         command.CommandText = $"SELECT DISTINCT {string.Join(", ", columns.Select(Literal))} FROM {Quote(table)} WHERE {string.Join(" AND ", columns.Select(column => $"{Quote(column)} IS NOT NULL"))}";
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         var insert = new StringBuilder();
         while (await reader.ReadAsync(token))
         {

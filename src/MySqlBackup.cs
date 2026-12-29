@@ -379,7 +379,7 @@ internal sealed partial class MySqlBrowser
                 command.CommandTimeout = 0;
                 command.CommandText = !paged ? select + rows?.Invoke(command)
                     : $"{select} FORCE INDEX (PRIMARY){(count == 0 ? "" : After())} ORDER BY {order} LIMIT {limit}";
-                await using var reader = await command.ExecuteReaderAsync(token);
+                await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
                 while (await reader.ReadAsync(token))
                 {
                     var start = statement.Length;
@@ -568,7 +568,7 @@ internal sealed partial class MySqlBrowser
     {
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
-        await command.ExecuteNonQueryAsync(token);
+        await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
     }
 
     private static async Task<List<string?[]>> ReadAsync(MySqlConnection connection, string sql, CancellationToken token,
@@ -579,7 +579,7 @@ internal sealed partial class MySqlBrowser
         foreach (var (name, value) in parameters)
             command.Parameters.AddWithValue(name, value);
         List<string?[]> rows = [];
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         while (await reader.ReadAsync(token))
             rows.Add(Enumerable.Range(0, reader.FieldCount).Select(index => reader.IsDBNull(index) ? null
                 : Convert.ToString(reader.GetValue(index), CultureInfo.InvariantCulture)).ToArray());

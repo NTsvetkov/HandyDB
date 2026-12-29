@@ -145,7 +145,7 @@ internal sealed partial class PostgresBrowser
                     await RunAsync(connection, PostgresDump.Path(current = place) + extra, token);
                 if (step.Part == DumpPart.Rows)
                 {
-                    var writer = await connection.BeginTextImportAsync(step.Into, token);
+                    var writer = await connection.LoggedAsync(step.Into, SqlDialect.Postgres, () => connection.BeginTextImportAsync(step.Into, token));
                     return new Rows(writer, async () => await writer.DisposeAsync(), async () => await writer.CancelAsync());
                 }
                 var view = step.Part == DumpPart.Create && step.Kind is "VIEW" or "MATERIALIZED VIEW";

@@ -301,7 +301,7 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
                 _ => throw new ArgumentOutOfRangeException(nameof(filters))
             };
         });
-        return " WHERE (" + string.Join(filters.MatchAny ? " OR " : " AND ", clauses) + ")";
+        return " WHERE (" + filters.Join(clauses) + ")";
     }
 
     private static object? Exact(string value)
@@ -322,7 +322,7 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
             await using var command = connection.CreateCommand();
             command.CommandTimeout = 120;
             command.CommandText = $"SELECT COUNT_BIG(*) FROM {Target(table)} AS t" + Where(command, columns, filters);
-            return (long)(await command.ExecuteScalarAsync(token))!;
+            return (long)(await command.LoggedAsync(run => run.ExecuteScalarAsync(token)))!;
         }, cancellationToken);
 
     public override async Task<long?> EstimateAsync(SqlTable table, CancellationToken cancellationToken) =>
@@ -417,7 +417,7 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
                 Run = async sql =>
                 {
                     await using var command = new SqlCommand(sql, connection, transaction);
-                    await command.ExecuteNonQueryAsync(token);
+                    await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 },
                 // 547 е за външен ключ, но и за CHECK.
                 DependsOnOthers = error => error is SqlException { Number: 547 or 2601 or 2627 },
@@ -436,7 +436,7 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
                 foreach (var (name, value) in statement.Parameters)
                     command.Parameters.AddWithValue(name, value ?? DBNull.Value);
                 List<string?[]> keys = [];
-                await using var reader = await command.ExecuteReaderAsync(token);
+                await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
                 do
                 {
                     while (await reader.ReadAsync(token))
@@ -500,7 +500,7 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
             var connected = false;
             try
             {
-                await using var connection = new SqlConnection(connectionString);
+                await using var connection = new SqlConnection(connectionString).Named(Name);
                 await connection.OpenAsync(token);
                 connected = true;
                 if (!query)
@@ -508,7 +508,7 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
                     // Иначе при потребител с български формат 2026-01-02 в datetime е 1 февруари.
                     await using var setup = connection.CreateCommand();
                     setup.CommandText = "SET DATEFORMAT ymd; SET LOCK_TIMEOUT 10000";
-                    await setup.ExecuteNonQueryAsync(token);
+                    await setup.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
                 }
                 return await work(connection, token);
             }
@@ -591,7 +591,7 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
         foreach (var (name, value) in parameters)
             command.Parameters.AddWithValue(name, value);
         List<T> rows = [];
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         while (await reader.ReadAsync(token))
             rows.Add(read(reader));
         return rows;

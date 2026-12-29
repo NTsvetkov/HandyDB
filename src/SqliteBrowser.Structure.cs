@@ -125,7 +125,7 @@ internal partial class SqliteBrowser
             {
                 await using var command = connection.CreateCommand();
                 command.CommandText = sql;
-                await command.ExecuteNonQueryAsync(token);
+                await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
             }
             // Иначе DROP TABLE изтрива и свързаните редове. Връзките се проверяват накрая.
             await Run("PRAGMA foreign_keys = OFF");

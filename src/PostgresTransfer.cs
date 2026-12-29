@@ -44,7 +44,7 @@ internal sealed partial class PostgresBrowser
         }
         command.CommandText = sql;
         command.CommandTimeout = 0;
-        await command.ExecuteNonQueryAsync(token);
+        await command.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
     }
 
     public override async Task<BackupPlan> PlanBackupAsync(string schema, IReadOnlyList<string>? names, CancellationToken cancellationToken)
@@ -149,7 +149,7 @@ internal sealed partial class PostgresBrowser
             long count = 0;
             try
             {
-                using var reader = await from.BeginTextExportAsync(step.Sql, token);
+                using var reader = await from.LoggedAsync(step.Sql, SqlDialect.Postgres, () => from.BeginTextExportAsync(step.Sql, token));
                 while (await reader.ReadAsync(buffer, token) is var read and > 0)
                 {
                     // Новият ред в стойност е изписан като \n, затова всеки истински край е край на ред от таблицата.
@@ -465,7 +465,7 @@ internal sealed partial class PostgresBrowser
     /// <summary>Подава редове към COPY … FROM stdin. При грешка сървърът ги отхвърля всичките.</summary>
     private static async Task WriteRowsAsync(NpgsqlConnection connection, string sql, Func<TextWriter, Task> write, CancellationToken token)
     {
-        var writer = await connection.BeginTextImportAsync(sql, token);
+        var writer = await connection.LoggedAsync(sql, SqlDialect.Postgres, () => connection.BeginTextImportAsync(sql, token));
         try
         {
             await write(writer);

@@ -16,7 +16,7 @@ internal sealed partial class MySqlBrowser
             {
                 await using var setup = connection.CreateCommand();
                 setup.CommandText = "SET SESSION information_schema_stats_expiry = 0";
-                await setup.ExecuteNonQueryAsync(token);
+                await setup.LoggedAsync(run => run.ExecuteNonQueryAsync(token));
             }
             return connection;
         }
@@ -36,7 +36,7 @@ internal sealed partial class MySqlBrowser
         if (table is not null)
             command.Parameters.AddWithValue("@table", table);
         List<T> rows = [];
-        await using var reader = await command.ExecuteReaderAsync(token);
+        await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
         while (await reader.ReadAsync(token))
             rows.Add(read(reader));
         return rows;

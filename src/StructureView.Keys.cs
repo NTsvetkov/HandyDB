@@ -10,7 +10,7 @@ namespace HandyDb;
 internal sealed partial class StructureView
 {
     private const string IndexWidths = "28,220,150,*";
-    private const string ForeignWidths = "28,150,150,170,150,110,110";
+    private const string ForeignWidths = "28,150,150,170,150,110,110,*", ExistingWidths = "150,150,170,150,110,110,*", CheckWidths = "28,220,*";
 
     private abstract class KeyRow
     {
@@ -52,7 +52,8 @@ internal sealed partial class StructureView
     private readonly List<ForeignRow> foreignKeys = [];
     private readonly StackPanel indexPanel = new();
     private readonly StackPanel foreignPanel = new();
-    private readonly StackPanel checkPanel = new() { Spacing = 6, Margin = new Thickness(14, 10) };
+    private readonly StackPanel checkPanel = new();
+    private readonly TextBlock checkHeader = Ui.Text("CHECK");
     private IndexRow? selectedIndex;
     private ForeignRow? selectedForeign;
     private IDisposable? indexHighlight;
@@ -68,7 +69,41 @@ internal sealed partial class StructureView
     {
         var header = Line(IndexWidths, "", Tr("Име"), Tr("Вид"), Rules.PartsHint);
         DockPanel.SetDock(header, Dock.Top);
-        return new DockPanel { Children = { header, new ScrollViewer { Content = new StackPanel { Children = { indexPanel, checkPanel } } } } };
+        return new DockPanel { Children = { header, new ScrollViewer { Content = indexPanel } } };
+    }
+
+    private Control CheckSection()
+    {
+        var header = Line(CheckWidths, "", Tr("Име"), Tr("Правило"));
+        DockPanel.SetDock(header, Dock.Top);
+        return new DockPanel { Children = { header, new ScrollViewer { Content = checkPanel } } };
+    }
+
+    /// <summary>Правилата, на които трябва да отговаря всеки ред, например c = a + b. Само се виждат.</summary>
+    private void ShowChecks(IReadOnlyList<string> checks)
+    {
+        checkPanel.Children.Clear();
+        checkHeader.Text = checks.Count == 0 ? "CHECK" : $"CHECK ({checks.Count})";
+        foreach (var check in checks)
+        {
+            var (name, rule) = ConstraintText.Name(check);
+            checkPanel.Children.Add(KeyLine(CheckWidths, () => { }, new TextBlock(), Cell(name), new SelectableTextBlock
+            {
+                Text = rule, FontFamily = Ui.Mono, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 6)
+            }));
+        }
+        if (checks.Count > 0)
+            return;
+        var none = Ui.MutedText(Tr("Таблицата няма CHECK ограничения."));
+        none.Margin = new Thickness(14, 10);
+        checkPanel.Children.Add(none);
+    }
+
+    private static TextBlock Cell(string text)
+    {
+        var cell = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(9, 0) };
+        ToolTip.SetTip(cell, text.Length > 0 ? text : null);
+        return cell;
     }
 
     private Control ForeignSection()
@@ -114,6 +149,20 @@ internal sealed partial class StructureView
     {
         if (row.Original is { } original)
         {
+            if (ConstraintText.Foreign(original.Definition) is { } key)
+            {
+                var cells = new Grid { ColumnDefinitions = new ColumnDefinitions(ExistingWidths), Background = Brushes.Transparent };
+                foreach (var (column, value) in new[] { original.Name, key.Columns, key.Table, key.References, key.OnDelete, key.OnUpdate, key.Rest }.Index())
+                {
+                    var cell = Cell(value);
+                    ToolTip.SetTip(cell, null);
+                    Grid.SetColumn(cell, column);
+                    cells.Children.Add(cell);
+                }
+                ToolTip.SetTip(cells, original.Definition);
+                row.Inputs = [cells];
+                return KeyLine("28,*", () => SelectForeign(row), row.Mark, cells);
+            }
             var text = new TextBlock
             {
                 Text = original.Definition, FontFamily = Ui.Mono, TextWrapping = TextWrapping.Wrap,

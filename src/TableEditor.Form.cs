@@ -29,7 +29,7 @@ internal sealed partial class TableEditor
     public bool Shortened { get; init; }
 
     /// <summary>Дали формата е отворена се помни и за следващите таблици, но не и за резултатите от SQL.</summary>
-    private bool RemembersForm => !readOnly || sortLive is not null;
+    private bool RemembersForm => !readOnly && !fixedRows || sortLive is not null;
 
     private bool FormShown => form is { IsVisible: true };
 
