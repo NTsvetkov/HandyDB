@@ -35,10 +35,12 @@ internal sealed partial class MySqlBrowser : SqlBrowser
         {
             Server = host, Port = port, UserID = user, Password = password,
             // Със собствен CA файл проверява checkCertificate, което драйверът ползва само при Required.
-            SslMode = certificate.Unchecked(host) ? MySqlSslMode.Preferred : certificate.Trust || certificate.HasCa ? MySqlSslMode.Required
+            SslMode = certificate.Off ? MySqlSslMode.Disabled : certificate.Unchecked(host) ? MySqlSslMode.Preferred : certificate.Trust || certificate.HasCa ? MySqlSslMode.Required
                 : certificate.AnyName ? MySqlSslMode.VerifyCA : MySqlSslMode.VerifyFull,
             // Отворените връзки се делят по този текст. Така непроверена не се ползва там, където се иска проверка.
             ApplicationName = certificate.HasCa ? $"Handy DB {Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(certificate.ToString())))[..8]}" : "Handy DB",
+            // Без SSL MySQL 8 приема паролата само шифрована с ключа на сървъра.
+            AllowPublicKeyRetrieval = certificate.Off,
             ConnectionTimeout = 5, DefaultCommandTimeout = 15, UseAffectedRows = false,
             // TINYINT(1) може да пази и други числа освен 0 и 1.
             TreatTinyAsBoolean = false,

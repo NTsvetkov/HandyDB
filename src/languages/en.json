@@ -2268,5 +2268,9 @@
   "Заключени колони: {0}.": "Locked columns: {0}.",
   "Ключът не се променя оттук.": "The key cannot be changed here.",
   "Enter следващо поле · Esc отмяна · Delete NULL или отбелязване за изтриване · Ctrl+S записва всички промени заедно": "Enter next field · Esc cancel · Delete sets NULL or marks for deletion · Ctrl+S saves all changes together",
-  "Enter следващо поле, запис на последното · Esc отмяна · Delete NULL или изтриване на избрани редове": "Enter next field, saves on the last one · Esc cancel · Delete sets NULL or deletes the selected rows"
+  "Enter следващо поле, запис на последното · Esc отмяна · Delete NULL или изтриване на избрани редове": "Enter next field, saves on the last one · Esc cancel · Delete sets NULL or deletes the selected rows",
+  "Връзка без SSL": "Connect without SSL",
+  "Нужно е за сървър на друг компютър, който няма SSL. Тогава паролата и данните минават по мрежата открито, затова е само за позната мрежа.": "Needed for a server on another computer that has no SSL. The password and the data then cross the network in the open, so use it only on a network you know.",
+  "Връзката работи, но без SSL. Паролата и данните минават по мрежата открито.": "The connection works, but without SSL. The password and the data cross the network in the open.",
+  "Сървърът не поддържа SSL, а към друг компютър се минава само с него. Паролата не е изпратена. Ако мрежата е позната, отметни „Връзка без SSL“ в настройките на връзката.": "The server does not support SSL, which is required for a server on another computer. The password was not sent. If you know the network, tick “Connect without SSL” in the connection settings."
 }

@@ -98,7 +98,16 @@ internal sealed class ConnectDialog : Window
         DockPanel.SetDock(openCa, Dock.Right);
         Place(Ui.Text(Tr("SSL CA файл")).Use(TextBlock.ForegroundProperty, Ui.Muted), 13, 0, 1);
         Place(new DockPanel { Children = { openCa, ca } }, 13, 1, 3);
-        void ShowTrust() => anyName.IsEnabled = ca.IsEnabled = openCa.IsEnabled = (existing is null || editing) && trust.IsChecked != true;
+        var withoutSsl = new CheckBox { Content = Tr("Връзка без SSL"), IsChecked = existing?.WithoutSsl == true, IsEnabled = existing is null || editing };
+        ToolTip.SetTip(withoutSsl, Tr("Нужно е за сървър на друг компютър, който няма SSL. Тогава паролата и данните минават по мрежата открито, затова е само за позната мрежа."));
+        Place(withoutSsl, 14, 1, 3);
+        void ShowTrust()
+        {
+            // В SQL Server отметката за SSL я няма и не бива да заключва другата.
+            trust.IsEnabled = (existing is null || editing) && (withoutSsl.IsChecked != true || IsSqlServer());
+            anyName.IsEnabled = ca.IsEnabled = openCa.IsEnabled = trust.IsEnabled && trust.IsChecked != true;
+        }
+        withoutSsl.IsCheckedChanged += (_, _) => ShowTrust();
         trust.IsCheckedChanged += (_, _) => ShowTrust();
         ShowTrust();
         var unencrypted = new CheckBox { Content = Tr("Позволи връзка без шифроване"), IsChecked = existing?.AllowUnencrypted == true, IsEnabled = existing is null || editing };
@@ -128,9 +137,10 @@ internal sealed class ConnectDialog : Window
                     7 => !IsSqlite(),
                     9 => IsSqlServer() || IsMySql() || IsPostgres(),
                     10 or 11 => IsFirebird(),
-                    12 or 13 => IsMySql() || IsPostgres(),
+                    12 or 13 or 14 => IsMySql() || IsPostgres(),
                     _ => true
                 };
+            ShowTrust();
             newFile.IsVisible = IsSqlite();
             password.PlaceholderText = IsAccess() ? Tr("само ако файлът има парола") : "";
             allowWrites.Content = IsAccess() ? Tr("Разреши промяна на редове в този файл") : Tr("Разреши запис в тази връзка");
@@ -347,7 +357,8 @@ internal sealed class ConnectDialog : Window
                 allowWrites.IsChecked == true, (DatabaseKind)kind.SelectedIndex,
                 IsFile() ? path : IsPostgres() || IsSqlServer() || IsFirebird() ? database.Text?.Trim() ?? "" : "", (IsSqlServer() || IsMySql() || IsPostgres()) && trust.IsChecked == true,
                 IsFirebird() ? charsets[Math.Max(0, charset.SelectedIndex)] : "", IsFirebird() && unencrypted.IsChecked == true,
-                (IsMySql() || IsPostgres()) && anyName.IsChecked == true, IsMySql() || IsPostgres() ? (ca.Text ?? "").Trim().Trim('"') : "");
+                (IsMySql() || IsPostgres()) && anyName.IsChecked == true, IsMySql() || IsPostgres() ? (ca.Text ?? "").Trim().Trim('"') : "",
+                (IsMySql() || IsPostgres()) && withoutSsl.IsChecked == true);
             var sameEndpoint = existing is not null &&
                 string.Equals(profile.Host, existing.Host, StringComparison.OrdinalIgnoreCase) &&
                 profile.Port == existing.Port && profile.User == existing.User && (!IsAccess() || profile.Database == existing.Database);
