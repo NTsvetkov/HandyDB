@@ -30,7 +30,8 @@ internal sealed record SqlFilterGroup(bool MatchAny, IReadOnlyList<SqlFilter> Co
         ? string.Join(" OR ", clauses.Chunk(KeyParts).Select(row => $"({string.Join(" AND ", row)})"))
         : string.Join(MatchAny ? " OR " : " AND ", clauses);
 }
-internal sealed record SqlQueryResult(string[] Columns, string?[][] Rows, bool Truncated, bool[]? Numeric = null);
+/// <param name="Partial">Клетките, в които се вижда само част от стойността: дълъг текст или размерът на двоични данни.</param>
+internal sealed record SqlQueryResult(string[] Columns, string?[][] Rows, bool Truncated, bool[]? Numeric = null, IReadOnlySet<(int Row, int Column)>? Partial = null);
 internal sealed record SqlPage(string?[][] Rows, bool HasNext);
 
 /// <summary>Reason е null, когато записът е позволен. WithoutRollback значи, че потребителят може да го отключи.</summary>
@@ -227,6 +228,7 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
         string[] columns;
         bool[] numeric;
         List<string?[]> rows = [];
+        HashSet<(int, int)> partial = [];
         bool truncated;
         await using (var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, token)))
         {
@@ -234,7 +236,7 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
             numeric = Enumerable.Range(0, reader.FieldCount).Select(index => IsNumeric(reader, index)).ToArray();
             while (rows.Count < QueryRowLimit && await reader.ReadAsync(token))
             {
-                rows.Add(await ReadValuesAsync(reader, columns.Length, token));
+                rows.Add(await ReadValuesAsync(reader, columns.Length, index => partial.Add((rows.Count, index)), token));
             }
             truncated = rows.Count == QueryRowLimit && await reader.ReadAsync(token);
             if (truncated)
@@ -244,10 +246,10 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
                 throw new InvalidOperationException(Tr("Това са няколко заявки. Раздели ги с „;“, за да се покажат всички резултати."));
         }
 
-        return new SqlQueryResult(columns, rows.ToArray(), truncated, numeric);
+        return new SqlQueryResult(columns, rows.ToArray(), truncated, numeric, partial);
     }
 
-    private async Task<string?[]> ReadValuesAsync(DbDataReader reader, int count, CancellationToken token)
+    private async Task<string?[]> ReadValuesAsync(DbDataReader reader, int count, Action<int> partial, CancellationToken token)
     {
         var values = new string?[count];
         for (var index = 0; index < values.Length; index++)
@@ -255,10 +257,27 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
             if (await reader.IsDBNullAsync(index, token))
                 continue;
 
+            var binary = IsBinaryValue(reader, index);
             var display = Text(reader, index);
             values[index] = display is { Length: > 400 } ? display[..400] + "…" : display;
+            if (binary || display is { Length: > 400 })
+                partial(index);
         }
         return values;
+    }
+
+    /// <summary>Стойността е двоична, въпреки че колоната може да пази и друго. Нужно е само където видът е на всяка стойност поотделно.</summary>
+    protected virtual bool IsBinaryValue(DbDataReader reader, int index) => false;
+
+    /// <summary>
+    /// Таблицата, която сървърът сам избира за това име в заявка от SQL таба. Null, когато я няма.
+    /// Когато за един ред не е ясно от коя таблица е, причината е в InvalidOperationException.
+    /// </summary>
+    /// <param name="owner">Схемата, ако е написана в заявката.</param>
+    public virtual async Task<SqlTable?> SourceAsync(string schema, SqlName? owner, SqlName table, Func<string, Task<IReadOnlyList<SqlTableInfo>>> tables)
+    {
+        var place = owner is null ? schema : owner.Find(Databases, Dialect);
+        return place is not null && table.Find((await tables(place)).Select(item => item.Name), Dialect) is { } name ? new(this, place, name) : null;
     }
 
     /// <summary>Стойност за клетка, която може да се променя и копира.</summary>

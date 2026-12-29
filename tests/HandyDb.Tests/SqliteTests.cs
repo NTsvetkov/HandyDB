@@ -45,6 +45,21 @@ public sealed class SqliteFileTests : IDisposable
         return at.FullName;
     }
 
+    // Заявката показва един ред, а в таблицата има друг, чийто ключ се изписва по същия начин.
+    [Fact]
+    public async Task Edits_only_the_row_from_the_query()
+    {
+        var start = new string('a', 400);
+        Run($"CREATE TABLE long(k TEXT PRIMARY KEY, v); INSERT INTO long VALUES('{start}long', 1), ('{start}…', 2), ('b', 3);" +
+            "CREATE TABLE any(k PRIMARY KEY, v); INSERT INTO any VALUES(7, 1), ('7', 2), (x'41', 3), ('[1 bytes]', 4), (8, 5)");
+        async Task<QueryEdit> Open(string sql) => await QueryEdit.OpenAsync(browser, "main", sql, await browser.QueryAsync("main", sql, default), browser.TablesAsync);
+
+        foreach (var sql in new[] { "SELECT * FROM long WHERE v = 1", "SELECT * FROM any WHERE v = 1", "SELECT * FROM any WHERE v = 2", "SELECT * FROM any WHERE v = 3" })
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Open(sql));
+        Assert.Equal((string?[])["b", "3"], (await Open("SELECT * FROM long WHERE v = 3")).Rows[0]);
+        Assert.Equal((string?[])["8", "5"], (await Open("SELECT * FROM any WHERE v = 5")).Rows[0]);
+    }
+
     private object? Run(string sql, string? file = null)
     {
         using var connection = new SqliteConnection($"Data Source={file ?? path};Pooling=False");

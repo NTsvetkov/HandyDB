@@ -94,6 +94,8 @@ internal static partial class SqlScript
     /// <summary>Има парола като текст. Важи и за заявки, които няма да се изпълнят, защото и те влизат в историята.</summary>
     public static bool HasPassword(string sql, SqlDialect dialect)
     {
+        if (dialect.IsSqlServer && PasswordCall().IsMatch(sql))
+            return true;
         var parts = Parts(sql, dialect);
         for (var i = 0; i < parts.Length; i++)
             // В низ за връзка, например при CREATE SUBSCRIPTION, dblink и OPENROWSET.
@@ -107,6 +109,9 @@ internal static partial class SqlScript
         return false;
     }
 
+    /// <summary>Извикване, в което паролата е само поредна стойност и нищо до нея не го казва.</summary>
+    [GeneratedRegex(@"\b(sp_setapprole|sp_addapprole|sp_approlepassword|sp_addlogin|sp_password|sp_addlinkedsrvlogin|openrowset\W*\((?!\s*bulk\b))", RegexOptions.IgnoreCase)]
+    internal static partial Regex PasswordCall();
     [GeneratedRegex(@"\b(password|pwd)\s*=\s*[^\s;]|://[^\s/:@]+:[^\s/@]+@", RegexOptions.IgnoreCase)]
     private static partial Regex ConnectionPassword();
 

@@ -323,6 +323,26 @@ internal sealed partial class PostgresBrowser : SqlBrowser
         return await ReadQueryAsync(command, linked.Token);
     }
 
+    public override async Task<SqlTable?> SourceAsync(string schema, SqlName? owner, SqlName table, Func<string, Task<IReadOnlyList<SqlTableInfo>>> tables)
+    {
+        // Преди схемата на таба сървърът търси в pg_catalog, а след нея в public. Затова се пита в същата сесия като на заявката.
+        static string Part(SqlName name) => Quote(name.Find([name.Text], SqlDialect.Postgres) ?? name.Text.ToLowerInvariant());
+        await using var connection = await OpenAsync(schema, lifetime.Token);
+        var found = await ReadAsync(connection, """
+            SELECT n.nspname::text, c.relname::text, c.relkind <> 'p' AND EXISTS (SELECT 1 FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid)
+            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = pg_catalog.to_regclass(@name)
+            """, reader => (Schema: reader.GetString(0), Name: reader.GetString(1), Parent: reader.GetBoolean(2)), lifetime.Token,
+            [("name", owner is null ? Part(table) : $"{Part(owner)}.{Part(table)}")]);
+        // Администраторът може да промени и каталога, а това поврежда базата.
+        if (found is [{ Schema: "pg_catalog" or "information_schema" }])
+            throw new InvalidOperationException(Tr("Това е системна таблица на сървъра и резултатът е само за преглед."));
+        if (found is not [var source] || !(await tables(source.Schema)).Any(item => item.Name == source.Name))
+            return null;
+        // Ключът на родителя не важи за редовете на наследниците, а в резултата не личи кой ред откъде е.
+        return source.Parent ? throw new InvalidOperationException(Tr($"Други таблици наследяват {source.Name} и не е ясно от коя е всеки ред. Направи заявката към самата таблица наследник или промени реда в нейния таб."))
+            : new(this, source.Schema, source.Name);
+    }
+
     public override async Task<long> ExportAsync(string schema, string sql, char delimiter, string path, IProgress<long> progress,
         CancellationToken cancellationToken)
     {

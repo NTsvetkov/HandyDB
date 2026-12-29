@@ -137,7 +137,8 @@ internal sealed class VariableListView : ServerListView<ServerVariable>
     protected override string Tip(ServerVariable item) =>
         string.Join("\n", new[] { item.Name, Tr("Глобална") + ": " + (item.Global ?? "—"), Tr("За сесията") + ": " + (item.Session ?? "—"), item.About }.Where(line => line.Length > 0));
 
-    protected override string Describe(ServerVariable[] selected) => Tr($"Променливи: {Shown.Count:N0}");
+    protected override string Describe(ServerVariable[] selected) => Tr($"Променливи: {Shown.Count:N0}") +
+        (All.Count > 0 && All.All(item => item.Global is null) ? " · " + Tr("потребителят няма право за глобалните") : "");
 }
 
 internal sealed class ProcessListView : ServerListView<ServerProcess>
