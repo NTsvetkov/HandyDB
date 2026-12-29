@@ -21,7 +21,15 @@ internal sealed record SqlTableSummary(SqlTable Table, bool View, string Engine 
 
 internal enum FilterOperator { Equal, Contains, Greater, Less, IsNull, IsNotNull }
 internal sealed record SqlFilter(int Column, FilterOperator Operator, string Value);
-internal sealed record SqlFilterGroup(bool MatchAny, IReadOnlyList<SqlFilter> Conditions);
+internal sealed record SqlFilterGroup(bool MatchAny, IReadOnlyList<SqlFilter> Conditions)
+{
+    /// <summary>При търсене на редове по ключ: колко поредни условия описват един ред. Иначе е 0.</summary>
+    public int KeyParts { get; init; }
+
+    public string Join(IEnumerable<string> clauses) => KeyParts > 0
+        ? string.Join(" OR ", clauses.Chunk(KeyParts).Select(row => $"({string.Join(" AND ", row)})"))
+        : string.Join(MatchAny ? " OR " : " AND ", clauses);
+}
 internal sealed record SqlQueryResult(string[] Columns, string?[][] Rows, bool Truncated, bool[]? Numeric = null);
 internal sealed record SqlPage(string?[][] Rows, bool HasNext);
 

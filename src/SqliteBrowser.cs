@@ -220,7 +220,7 @@ internal partial class SqliteBrowser : SqlBrowser
                 _ => throw new ArgumentOutOfRangeException(nameof(filters))
             };
         });
-        return " WHERE (" + string.Join(filters.MatchAny ? " OR " : " AND ", clauses) + ")";
+        return " WHERE (" + filters.Join(clauses) + ")";
     }
 
     public override Task<long> CountAsync(SqlTable table, SqlColumn[] columns, SqlFilterGroup? filters, CancellationToken cancellationToken) =>

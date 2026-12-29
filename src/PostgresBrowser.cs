@@ -274,7 +274,7 @@ internal sealed partial class PostgresBrowser : SqlBrowser
                 _ => throw new ArgumentOutOfRangeException(nameof(filters))
             };
         });
-        return " WHERE (" + string.Join(filters.MatchAny ? " OR " : " AND ", clauses) + ")";
+        return " WHERE (" + filters.Join(clauses) + ")";
     }
 
     private static bool FitsInteger(SqlColumn column, decimal number)

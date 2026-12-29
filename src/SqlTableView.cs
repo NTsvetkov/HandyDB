@@ -273,53 +273,37 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
         await LoadAsync(offset, size, sort, descending);
     }
 
+    private RowSaver Saver => new(this, table, columns, status, unlocked);
+
     private async Task<bool> SaveAsync(DemoRow[] rows)
     {
-        if (AppSettings.Current.PreviewSql && !await ConfirmAsync(Tr("Преглед преди запис"),
-                Tr($"Да запиша ли тези промени в {table.Schema}.{table.Name}?"), Tr("Запиши"),
-                rows.Select(row => table.Browser.SaveStatement(table, columns, row))))
-            return false;
-        status.Text = Tr("Записване…");
         var added = rows.Count(row => row.IsNew);
         try
         {
-            await table.Browser.SaveRowsAsync(table, columns, rows, unlocked);
+            return await Saver.SaveAsync(rows);
         }
         finally
         {
+            // Записаният ред вече не е нов.
             ChangeTotal(added - rows.Count(row => row.IsNew));
         }
-        return true;
     }
 
-    /// <summary>Записва събраните промени в една транзакция.</summary>
     private async Task<bool> CommitAsync(RowBatch batch)
     {
-        // Грешна стойност се хваща още тук, преди въпроса.
-        var statements = batch.Prepare(row => table.Browser.SaveStatement(table, columns, row), row => table.Browser.DeleteStatement(table, columns, row));
-        if ((AppSettings.Current.PreviewSql || batch.Deleted.Count > 0) && !await ConfirmAsync(Tr("Преглед преди запис"),
-                Tr($"Да запиша ли всички промени в {table.Schema}.{table.Name}? Минават заедно, в една транзакция.") +
-                (batch.Deleted.Count > 0 ? Tr($" Редове за изтриване: {batch.Deleted.Count}. Това не може да се върне.") : ""),
-                Tr("Запиши всички"), statements))
-            return false;
-        status.Text = Tr("Записване…");
         var added = batch.Saved.Count(row => row.IsNew);
-        await table.Browser.WriteRowsAsync(table, columns, batch);
+        if (!await Saver.CommitAsync(batch))
+            return false;
         ChangeTotal(added - batch.Deleted.Count);
         return true;
     }
 
     private async Task<bool> DeleteAsync(DemoRow[] rows)
     {
-        if (!await ConfirmAsync(Tr("Изтриване на редове"),
-                Tr($"Да изтрия ли избраните редове ({rows.Length}) от {table.Schema}.{table.Name}? Това не може да се върне.") +
-                (unlocked && rows.Length > 1 ? Tr(" При грешка по средата вече изтритите редове остават изтрити.") : ""),
-                Tr("Изтрий"), rows.Select(row => table.Browser.DeleteStatement(table, columns, row))))
-            return false;
-        status.Text = Tr("Изтриване…");
         try
         {
-            await table.Browser.DeleteRowsAsync(table, columns, rows, unlocked);
+            if (!await Saver.DeleteAsync(rows))
+                return false;
         }
         catch (PartialWriteException partial)
         {

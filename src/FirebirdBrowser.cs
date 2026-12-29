@@ -304,7 +304,7 @@ internal sealed partial class FirebirdBrowser : SqlBrowser
         if (filters is not { Conditions.Count: > 0 })
             return "";
         // Стойностите са в текста на заявката, защото при параметър сървърът отказва търсен текст, по-дълъг от колоната.
-        return " WHERE (" + string.Join(filters.MatchAny ? " OR " : " AND ", filters.Conditions.Select(filter =>
+        return " WHERE (" + filters.Join(filters.Conditions.Select(filter =>
         {
             var column = columns[filter.Column];
             var name = Field(column);

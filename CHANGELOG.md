@@ -16,7 +16,8 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - Наличните външни ключове са разделени по колони: име, колони, таблица и какво става при изтриване и промяна.
 - Бутонът **Заявки** показва всички заявки, които минават в сесията, с времето и грешките им. Списъкът е само в паметта, а в заявка с парола текстовете са скрити.
 - При много отворени табове има стрелки за превъртане, а менюто с десен бутон върху таб затваря останалите или всички вдясно.
-- Резултатът от SQL заявка казва, че е само за преглед, и как се променят редовете му.
+- Редовете в резултат от SQL заявка се променят и изтриват направо там, с бутона **Редактирай**, F2 или двоен клик. Заявката трябва да е към една таблица и в нея да е първичният ѝ ключ, а когато не може, програмата казва защо.
+- Програмата се отваря със същия размер и на същото място на екрана, както е затворена.
 
 **English**
 
@@ -26,7 +27,8 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - Existing foreign keys are split into columns: name, columns, table, and what happens on delete and update.
 - The **Queries** button shows all queries sent during the session, with their time and errors. The list is kept in memory only, and text values are hidden in queries with a password.
 - When many tabs are open there are arrows to scroll them, and the right-click menu of a tab closes the others or all to the right.
-- SQL query results say that they are view only and how to change their rows.
+- Rows in an SQL query result can be changed and deleted right there, with the **Edit** button, F2 or a double-click. The query must read a single table and include its primary key; when editing is not possible, the program says why.
+- The program opens with the same size and in the same place on the screen as when it was closed.
 
 ## 1.2.0 (2026-12-29)
 

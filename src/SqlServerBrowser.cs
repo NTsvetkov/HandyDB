@@ -301,7 +301,7 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
                 _ => throw new ArgumentOutOfRangeException(nameof(filters))
             };
         });
-        return " WHERE (" + string.Join(filters.MatchAny ? " OR " : " AND ", clauses) + ")";
+        return " WHERE (" + filters.Join(clauses) + ")";
     }
 
     private static object? Exact(string value)

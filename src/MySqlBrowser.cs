@@ -332,7 +332,7 @@ internal sealed partial class MySqlBrowser : SqlBrowser
                     command.Parameters.AddWithValue(parameter, FilterValue(column, filter));
                 return clause;
             });
-            return " WHERE (" + string.Join(filters.MatchAny ? " OR " : " AND ", clauses) + ")";
+            return " WHERE (" + filters.Join(clauses) + ")";
         }
         return "";
     }

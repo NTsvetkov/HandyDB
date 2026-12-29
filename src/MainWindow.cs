@@ -1246,7 +1246,7 @@ internal sealed partial class MainWindow : Window
     private static TableEditor? EditorOf(TabItem tab) => tab.Content as TableEditor ?? (tab.Content as SqlTableView)?.Editor;
 
     private static bool IsUnsaved(TabItem tab) =>
-        tab.Content is SqlQueryView { HasUnsavedText: true } or StructureView { HasChanges: true } or RoutineView { HasChanges: true } or IUsersView { HasChanges: true } || EditorOf(tab)?.CountChanges() > 0;
+        tab.Content is SqlQueryView { HasUnsavedText: true } or SqlQueryView { HasUnsavedRows: true } or StructureView { HasChanges: true } or RoutineView { HasChanges: true } or IUsersView { HasChanges: true } || EditorOf(tab)?.CountChanges() > 0;
 
     private bool HasUnsavedTabs() => tabs.Items.OfType<TabItem>().Any(IsUnsaved);
 
@@ -1257,7 +1257,7 @@ internal sealed partial class MainWindow : Window
     {
         var all = tabs.Items.OfType<TabItem>().ToArray();
         // И незаписаните SQL файлове, защото и те могат да се запишат преди затварянето.
-        var tables = all.Where(tab => EditorOf(tab)?.CountChanges() > 0 || tab.Content is SqlQueryView { HasUnsavedFile: true }).ToArray();
+        var tables = all.Where(tab => EditorOf(tab)?.CountChanges() > 0 || tab.Content is SqlQueryView { HasUnsavedFile: true } or SqlQueryView { HasUnsavedRows: true }).ToArray();
         var queries = all.Where(tab => tab.Content is SqlQueryView { HasUnsavedText: true, IsWriting: false, File: null }).ToArray();
         var writing = all.Where(tab => tab.Content is SqlQueryView { IsWriting: true }).ToArray();
         var structures = all.Where(tab => tab.Content is StructureView { HasChanges: true }).ToArray();
@@ -1280,10 +1280,12 @@ internal sealed partial class MainWindow : Window
             return answer == false;
         foreach (var tab in tables)
         {
-            if (await (tab.Content is SqlQueryView view ? view.SaveFileAsync() : EditorOf(tab)!.SaveChangesAsync()))
+            // Прегледът на SQL преди запис се показва само над видим таб.
+            tabs.SelectedItem = tab;
+            tabs.UpdateLayout();
+            if (await (tab.Content is SqlQueryView view ? view.SaveAllAsync() : EditorOf(tab)!.SaveChangesAsync()))
                 continue;
             // Причината е в лентата за състояние на този таб.
-            tabs.SelectedItem = tab;
             return false;
         }
         return true;
@@ -1994,6 +1996,7 @@ internal sealed partial class MainWindow : Window
             {
                 SqlTableView view when liveTabs.Any(item => item.Value == tab && ReferenceEquals(item.Key.Browser.Connection, browser)) &&
                     view.Editor is { } editor && (editor.IsSaving || editor.CountChanges() > 0) => editor.CloseAsync,
+                SqlQueryView { HasUnsavedRows: true } view when ReferenceEquals(view.Browser.Connection, browser) => view.CloseRowsAsync,
                 StructureView { HasChanges: true } view when ReferenceEquals(view.Table.Browser.Connection, browser) => view.CloseAsync,
                 RoutineView view when ReferenceEquals(view.Browser.Connection, browser) && (view.HasChanges || view.IsBusy) => view.CloseAsync,
                 IUsersView view when ReferenceEquals(view.Browser, browser) && (view.HasChanges || view.IsBusy) => view.CloseAsync,
@@ -2002,6 +2005,7 @@ internal sealed partial class MainWindow : Window
             if (close is null)
                 continue;
             tabs.SelectedItem = tab;
+            tabs.UpdateLayout();
             if (!await close())
                 return false;
         }
