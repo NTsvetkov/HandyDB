@@ -58,9 +58,19 @@ internal sealed class SqlTextFile
     /// <summary>Познава кодировката по началото на файла, а без означение приема UTF-8 и после Windows-1251.</summary>
     public static (string Text, Encoding Encoding) Decode(byte[] bytes)
     {
-        foreach (var marked in new Encoding[] { new UTF8Encoding(true), Encoding.Unicode, Encoding.BigEndianUnicode })
+        // При означена кодировка повредените байтове не бива да се заменят с U+FFFD и после да се запишат.
+        foreach (var marked in new Encoding[] { new UTF8Encoding(true, true), new UnicodeEncoding(false, true, true), new UnicodeEncoding(true, true, true) })
             if (bytes.AsSpan().StartsWith(marked.Preamble))
-                return Checked(marked.GetString(bytes, marked.Preamble.Length, bytes.Length - marked.Preamble.Length), marked);
+            {
+                try
+                {
+                    return Checked(marked.GetString(bytes, marked.Preamble.Length, bytes.Length - marked.Preamble.Length), marked);
+                }
+                catch (DecoderFallbackException error)
+                {
+                    throw new InvalidOperationException(Tr("Текстът не съответства на означената кодировка на файла."), error);
+                }
+            }
         try
         {
             return Checked(new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes), new UTF8Encoding(false));
@@ -78,6 +88,7 @@ internal sealed class SqlTextFile
     /// <summary>Байтовете за запис. Ако текстът има знаци извън старата кодировка, минава на UTF-8.</summary>
     public static (byte[] Bytes, Encoding Encoding) Encode(string text, Encoding encoding)
     {
+        Checked(text, encoding);
         try
         {
             var strict = (Encoding)encoding.Clone();
@@ -87,6 +98,10 @@ internal sealed class SqlTextFile
         catch (EncoderFallbackException) when (encoding.CodePage == 1251)
         {
             return Encode(text, new UTF8Encoding(false));
+        }
+        catch (EncoderFallbackException error)
+        {
+            throw new InvalidOperationException(Tr("Текстът съдържа невалиден знак и не може да бъде записан."), error);
         }
     }
 
