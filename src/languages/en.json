@@ -2109,6 +2109,7 @@
   "Друга програма е променила или изтрила {0}, след като е отворен тук. Да запиша ли текста от таба на негово място?": "Another program changed or deleted {0} after it was opened here. Save the text from the tab over it?",
   "Записано в {0}. Има знаци извън {1}, затова файлът вече е {2}.": "Saved to {0}. It has characters outside {1}, so the file is now {2}.",
   "Записано в {0}.": "Saved to {0}.",
+  "По-новите промени в таба още не са записани.": "More recent edits in this tab are still unsaved.",
   "Файлът не беше записан:": "The file was not saved:",
   "Има незаписани промени в „{0}“. Да ги запиша ли?": "There are unsaved changes in “{0}”. Save them?",
   "Файлът е над 5 MB. Такъв се изпълнява от менюто на базата с „Върни от .sql файл…“.": "The file is over 5 MB. Run such a file from the database menu with “Restore from a .sql file…”.",

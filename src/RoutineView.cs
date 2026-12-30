@@ -20,6 +20,7 @@ internal sealed class RoutineView : UserControl, ISaves, ISearches
     private readonly Func<RoutineView, SqlRoutine, Task> saved;
     private RoutineCode? code;
     private string original = "";
+    private bool loading;
 
     public bool IsBusy { get; private set; }
     public bool HasChanges => editor.Text != original;
@@ -32,7 +33,6 @@ internal sealed class RoutineView : UserControl, ISaves, ISearches
         editor = SqlQueryView.NewEditor(browser.Dialect);
         // MySQL връща целия изглед на един ред.
         editor.WordWrap = kind == RoutineKind.View;
-        editor.IsReadOnly = !browser.AllowWrites;
         editor.TextChanged += (_, _) => Update();
         status.TextWrapping = TextWrapping.Wrap;
         save = Ui.Button(routine is null ? Tr("Създай…") : Tr("Запиши…"), Ui.Icons.Save, primary: true, tip: Tr("Показва заявките и ги изпълнява след потвърждение · Ctrl+S"));
@@ -78,12 +78,17 @@ internal sealed class RoutineView : UserControl, ISaves, ISearches
     public void Find() => SqlQueryView.Find(editor);
     public void WarnUnsaved() => status.Text = IsBusy ? Tr("Записът още тече. Изчакай го.") : Tr("Има незаписани промени в кода. Запиши ги или затвори таба.");
 
-    private void Update() => save.IsEnabled = Browser.AllowWrites && !IsBusy && (Routine is null || code is { Blocked: null } && HasChanges);
+    private void Update()
+    {
+        // Докато чакаме кода, писането в редактора би се загубило при пристигането му.
+        editor.IsReadOnly = !Browser.AllowWrites || IsBusy || loading || Routine is not null && code is not { Blocked: null };
+        save.IsEnabled = !editor.IsReadOnly && (Routine is null || HasChanges);
+    }
 
     public async Task<bool> CloseAsync()
     {
         if (!IsBusy)
-            return !HasChanges || TopLevel.GetTopLevel(this) is not Window owner ||
+            return !HasChanges || TopLevel.GetTopLevel(this) is Window owner &&
                 await Ui.ConfirmAsync(owner, Tr("Затваряне на кода"), Tr("Промените в кода не са записани. Да затворя ли таба без тях?"), Tr("Затвори"));
         WarnUnsaved();
         return false;
@@ -91,20 +96,21 @@ internal sealed class RoutineView : UserControl, ISaves, ISearches
 
     public async Task ReloadAsync()
     {
-        if (Routine is null || IsBusy || HasChanges && TopLevel.GetTopLevel(this) is Window owner &&
-            !await Ui.ConfirmAsync(owner, Tr("Обновяване на кода"), Tr("Промените в кода не са записани. Да ги заменя ли с кода от сървъра?"), Tr("Обнови")))
+        if (Routine is null || IsBusy || loading || HasChanges && (TopLevel.GetTopLevel(this) is not Window owner ||
+            !await Ui.ConfirmAsync(owner, Tr("Обновяване на кода"), Tr("Промените в кода не са записани. Да ги заменя ли с кода от сървъра?"), Tr("Обнови"))))
             return;
         await LoadAsync();
     }
 
     private async Task LoadAsync(string done = "")
     {
+        loading = true;
+        Update();
         status.Text = Tr("Зареждане…");
         try
         {
             code = await Browser.RoutineCodeAsync(Routine!);
             editor.Text = original = code.Sql;
-            editor.IsReadOnly = !Browser.AllowWrites || code.Blocked is not null;
             status.Text = code.Blocked ?? done;
         }
         catch (OperationCanceledException)
@@ -114,7 +120,11 @@ internal sealed class RoutineView : UserControl, ISaves, ISearches
         {
             status.Text = Tr("Кодът не се зареди: ") + error.Message;
         }
-        Update();
+        finally
+        {
+            loading = false;
+            Update();
+        }
     }
 
     public async Task SaveAsync()
@@ -122,10 +132,8 @@ internal sealed class RoutineView : UserControl, ISaves, ISearches
         if (!save.IsEnabled || TopLevel.GetTopLevel(this) is not Window owner)
             return;
         IsBusy = true;
-        editor.IsReadOnly = true;
         Update();
         var done = false;
-        SqlRoutine? found = null;
         try
         {
             var plan = await Browser.PlanRoutineAsync(Schema, Kind, Routine, code, editor.Text);
@@ -140,7 +148,14 @@ internal sealed class RoutineView : UserControl, ISaves, ISearches
             await Browser.RunRoutineAsync(plan, default);
             done = true;
             original = editor.Text;
-            found = await Browser.FindRoutineAsync(plan);
+            if (await Browser.FindRoutineAsync(plan) is not { } found)
+                return;
+            if (Routine is not null)
+            {
+                Routine = found;
+                await LoadAsync(Tr("Промяната е записана. Предишният код е в историята на заявките (Ctrl+H в SQL таб)."));
+            }
+            await saved(this, found);
         }
         catch (OperationCanceledException)
         {
@@ -153,16 +168,7 @@ internal sealed class RoutineView : UserControl, ISaves, ISearches
         finally
         {
             IsBusy = false;
-            editor.IsReadOnly = !Browser.AllowWrites;
             Update();
         }
-        if (found is null)
-            return;
-        if (Routine is not null)
-        {
-            Routine = found;
-            await LoadAsync(Tr("Промяната е записана. Предишният код е в историята на заявките (Ctrl+H в SQL таб)."));
-        }
-        await saved(this, found);
     }
 }

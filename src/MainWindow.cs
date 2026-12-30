@@ -1298,8 +1298,8 @@ internal sealed partial class MainWindow : Window, IRowFormHost
             {
                 case Key.W or Key.F4:
                     e.Handled = true;
-                    if (tabs.SelectedItem is TabItem { Tag: TabTitle active })
-                        await active.Close();
+                    if (tabs.SelectedItem is TabItem active)
+                        await CloseTabsAsync([active]);
                     break;
                 case Key.S:
                     e.Handled = true;
@@ -1326,12 +1326,15 @@ internal sealed partial class MainWindow : Window, IRowFormHost
         var askingToClose = false;
         Closing += async (_, e) =>
         {
+            if (askingToClose || SaveInProgress())
+            {
+                e.Cancel = true;
+                return;
+            }
             var running = transfers.FirstOrDefault(window => window.IsRunning);
             if (closeAllowed || running is null && !HasUnsavedTabs())
                 return;
             e.Cancel = true;
-            if (askingToClose)
-                return;
             askingToClose = true;
             try
             {
@@ -1394,8 +1397,22 @@ internal sealed partial class MainWindow : Window, IRowFormHost
 
     private static TableEditor? EditorOf(TabItem tab) => tab.Content as TableEditor ?? (tab.Content as SqlTableView)?.Editor;
 
+    private bool SaveInProgress(SqlBrowser? connection = null)
+    {
+        // При незабавно изтриване няма променени клетки, но заявката още може да не е завършила.
+        if (!tabs.Items.OfType<TabItem>().Any(item => item.Content is SqlQueryView { IsSaving: true } view &&
+            (connection is null || ReferenceEquals(view.Browser.Connection, connection)) ||
+            connection is null && EditorOf(item)?.IsSaving == true))
+            return false;
+        notice.Text = Tr("Записът още тече. Изчакай го.");
+        return true;
+    }
+
+    private static bool CanSaveOnClose(TabItem tab) => EditorOf(tab)?.CountChanges() > 0 ||
+        tab.Content is SqlQueryView { HasUnsavedFile: true } or SqlQueryView { HasUnsavedRows: true };
+
     private static bool IsUnsaved(TabItem tab) =>
-        tab.Content is SqlQueryView { HasUnsavedText: true } or SqlQueryView { HasUnsavedRows: true } or StructureView { HasChanges: true } or RoutineView { HasChanges: true } or IUsersView { HasChanges: true } || EditorOf(tab)?.CountChanges() > 0;
+        CanSaveOnClose(tab) || tab.Content is SqlQueryView { HasUnsavedText: true } or StructureView { HasChanges: true } or RoutineView { HasChanges: true } or IUsersView { HasChanges: true };
 
     private bool HasUnsavedTabs() => tabs.Items.OfType<TabItem>().Any(IsUnsaved);
 
@@ -1406,7 +1423,7 @@ internal sealed partial class MainWindow : Window, IRowFormHost
     {
         var all = tabs.Items.OfType<TabItem>().ToArray();
         // И незаписаните SQL файлове, защото и те могат да се запишат преди затварянето.
-        var tables = all.Where(tab => EditorOf(tab)?.CountChanges() > 0 || tab.Content is SqlQueryView { HasUnsavedFile: true } or SqlQueryView { HasUnsavedRows: true }).ToArray();
+        var tables = all.Where(CanSaveOnClose).ToArray();
         var queries = all.Where(tab => tab.Content is SqlQueryView { HasUnsavedText: true, IsWriting: false, File: null }).ToArray();
         var writing = all.Where(tab => tab.Content is SqlQueryView { IsWriting: true }).ToArray();
         var structures = all.Where(tab => tab.Content is StructureView { HasChanges: true }).ToArray();
@@ -1437,7 +1454,8 @@ internal sealed partial class MainWindow : Window, IRowFormHost
             // Причината е в лентата за състояние на този таб.
             return false;
         }
-        return true;
+        // Записът на всички табове може да отнеме време. Не губим междувременно направени промени.
+        return !tabs.Items.OfType<TabItem>().Any(CanSaveOnClose);
     }
 
     /// <summary>Отбелязва и показва в дървото таблицата или базата на активния таб.</summary>
@@ -1919,11 +1937,15 @@ internal sealed partial class MainWindow : Window, IRowFormHost
             if (table is not null && browser.Owns(table, schema) && names?.Contains(table.Name) != false &&
                 !left.Contains(table.Name) && (table.Name.Length > 0 || whole))
             {
+                // Между изтриването и прочитането на новия списък може да има нова редакция.
+                if (tab.Content is StructureView { HasChanges: true } or StructureView { IsBusy: true } ||
+                    tab.Content is SqlTableView data && !data.CanClose())
+                    continue;
                 if (live is not null)
                     liveTabs.Remove(live);
                 RemoveTab(tab);
             }
-            else if (tab.Content is RoutineView { Routine: { } code } && browser.Owns(new SqlTable(code.Browser, code.Schema, code.Name), schema) &&
+            else if (tab.Content is RoutineView { Routine: { } code, HasChanges: false, IsBusy: false } && browser.Owns(new SqlTable(code.Browser, code.Schema, code.Name), schema) &&
                 (whole || !left.Contains(code.Kind == RoutineKind.Trigger ? code.Table : code.Name) && names?.Contains(code.Kind == RoutineKind.Trigger ? code.Table : code.Name) == true))
                 RemoveTab(tab);
             else if (whole && tab.Content is TableListView list && browser.Owns(new SqlTable(list.Browser, list.Schema.Name, ""), schema))
@@ -2316,6 +2338,8 @@ internal sealed partial class MainWindow : Window, IRowFormHost
 
     private async Task<bool> CanCloseConnectionAsync(SqlBrowser browser)
     {
+        if (SaveInProgress(browser))
+            return false;
         if (transfers.FirstOrDefault(window => window.IsRunning && window.Uses(browser)) is { } running)
         {
             running.Activate();
@@ -2329,6 +2353,7 @@ internal sealed partial class MainWindow : Window, IRowFormHost
             if (tab.Content is not SqlQueryView { HasUnsavedFile: true } edited || !ReferenceEquals(edited.Browser.Connection, browser))
                 continue;
             tabs.SelectedItem = tab;
+            tabs.UpdateLayout();
             if (!await edited.CloseFileAsync())
                 return false;
         }
@@ -2751,6 +2776,13 @@ internal sealed partial class MainWindow : Window, IRowFormHost
             notice.Text = browser.NoWrites;
             return;
         }
+        if (tabs.Items.OfType<TabItem>().FirstOrDefault(tab => tab.Content is RoutineView view && view.Routine == routine &&
+            (view.HasChanges || view.IsBusy)) is { Content: RoutineView editing } dirty)
+        {
+            tabs.SelectedItem = dirty;
+            editing.WarnUnsaved();
+            return;
+        }
         try
         {
             var code = await browser.RoutineCodeAsync(routine);
@@ -2761,7 +2793,7 @@ internal sealed partial class MainWindow : Window, IRowFormHost
             if (code.Sql.Length > 0 && await QueryHistory.AddAsync(new HistoryEntry(DateTime.UtcNow, browser.Name, routine.Schema, code.Sql, 0, false)) is { } problem)
                 throw new InvalidOperationException(problem + Tr(" Нищо не е изтрито."));
             await browser.RunRoutineAsync(plan, default);
-            foreach (var tab in tabs.Items.OfType<TabItem>().Where(item => item.Content is RoutineView view && view.Routine == routine).ToArray())
+            foreach (var tab in tabs.Items.OfType<TabItem>().Where(item => item.Content is RoutineView { HasChanges: false, IsBusy: false } view && view.Routine == routine).ToArray())
                 RemoveTab(tab);
             await RefreshDatabaseAsync(browser, routine.Schema, keepSelection: true);
             notice.Text = Tr($"„{routine.Name}“: изтриването е готово.");
@@ -2820,23 +2852,18 @@ internal sealed partial class MainWindow : Window, IRowFormHost
         ToolTip.SetTip(close, Tr("Затвори таба · Ctrl+W, Ctrl+F4 или среден бутон"));
         close.MinHeight = 22;
         close.Padding = new Thickness(5, 0);
-        close.Click += async (_, _) => await onClose();
         var text = Ui.Text(name);
         var tab = Ui.Tab(Ui.Row(Ui.Icon(icon), text, close), view);
         tab.Tag = new TabTitle(name, database, text, onClose);
         ToolTip.SetTip(tab, $"{connection} / {database} / {name}");
+        // И кръстчето на фонов таб минава през избора му, за да има прозорец за въпроса.
+        close.Click += async (_, _) => await CloseTabsAsync([tab]);
         tab.PointerReleased += async (_, e) =>
         {
             if (e.InitialPressMouseButton != MouseButton.Middle || !new Rect(tab.Bounds.Size).Contains(e.GetPosition(tab)))
                 return;
             e.Handled = true;
-            if (IsUnsaved(tab))
-            {
-                // Въпросът се отнася за видимия таб.
-                tabs.SelectedItem = tab;
-                tabs.UpdateLayout();
-            }
-            await onClose();
+            await CloseTabsAsync([tab]);
         };
         var only = new MenuItem { Header = Tr("Затвори"), InputGesture = new KeyGesture(Key.W, KeyModifiers.Control) };
         only.Click += async (_, _) => await CloseTabsAsync([tab]);

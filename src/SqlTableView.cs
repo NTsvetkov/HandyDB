@@ -585,6 +585,9 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
 
     private void UpdateControls()
     {
+        // Бутоните за запис и изтриване са преместени извън редактора. Старите редове
+        // не бива да се променят, докато се чете страницата, която ще ги замени.
+        tools.IsEnabled = !busy;
         previous.IsEnabled = !busy && offset > 0;
         next.IsEnabled = !busy && hasNext;
         reload.IsEnabled = !busy;
