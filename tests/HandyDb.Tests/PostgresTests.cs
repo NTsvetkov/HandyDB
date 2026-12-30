@@ -489,6 +489,8 @@ public sealed class PostgresDatabaseTests
             Assert.Equal(await Run("copy_from", content), await Run("copy_from-copy", content));
             Assert.Equal(2L, await Run("copy_from-copy", "SELECT count(*) FROM zero_columns"));
             Assert.Equal(42L, await Run("copy_from-copy", "SELECT sum(answer) FROM generated_only"));
+            Assert.Equal(5000L, await Run("copy_from-copy", "SELECT nextval('restartable')"));
+            Assert.Equal(7000, await Run("copy_from-copy", "INSERT INTO restarted DEFAULT VALUES RETURNING id"));
             Assert.Equal(4, await Run("copy_from-copy", """INSERT INTO "Родител" (code) VALUES ('нов') RETURNING id"""));
             await Assert.ThrowsAsync<InvalidOperationException>(() => second.PlanCopyAsync(server, "copy_from", null, "copy_from", default));
 
@@ -715,6 +717,8 @@ public sealed class PostgresDatabaseTests
         CREATE EXTENSION pg_trgm;
         CREATE TABLE zero_columns (); INSERT INTO zero_columns DEFAULT VALUES; INSERT INTO zero_columns DEFAULT VALUES;
         CREATE TABLE generated_only (answer integer GENERATED ALWAYS AS (42) STORED); INSERT INTO generated_only DEFAULT VALUES;
+        CREATE SEQUENCE restartable; ALTER SEQUENCE restartable RESTART WITH 5000;
+        CREATE TABLE restarted (id integer GENERATED ALWAYS AS IDENTITY); ALTER TABLE restarted ALTER COLUMN id RESTART WITH 7000;
         CREATE TYPE other.mood AS ENUM ('да', 'не''о');
         CREATE TYPE pair AS (a integer, b other.mood[]);
         CREATE DOMAIN positive AS integer DEFAULT 1 CONSTRAINT above CHECK (VALUE > 0);
@@ -795,6 +799,8 @@ public sealed class PostgresDatabaseTests
             Assert.Equal(await Run("dump_from", content), await Run("dump_to", content));
             Assert.Equal(2L, await Run("dump_to", "SELECT count(*) FROM zero_columns"));
             Assert.Equal(42L, await Run("dump_to", "SELECT sum(answer) FROM generated_only"));
+            Assert.Equal(5000L, await Run("dump_to", "SELECT nextval('restartable')"));
+            Assert.Equal(7000, await Run("dump_to", "INSERT INTO restarted DEFAULT VALUES RETURNING id"));
             Assert.Equal(4, await Run("dump_to", """INSERT INTO "Родител" (code) VALUES ('нов') RETURNING id"""));
             Assert.Equal(20, await Run("dump_to", "INSERT INTO child (parent) VALUES (1) RETURNING id"));
 

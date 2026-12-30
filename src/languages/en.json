@@ -970,6 +970,7 @@
   "(наследява": "(inherits",
   "(тип": "(type",
   "последователност": "sequence",
+  "Без право SELECT не може да се запази точният следващ номер на {0}.": "Without SELECT permission the exact next value of {0} cannot be preserved.",
   "разширение": "extension",
   "Ще се изтрият и: {0}.": "Will also be deleted: {0}.",
   "public е обичайната схема. Без нея програми, които не посочват схема, няма да намират таблиците си.": "public is the usual schema. Without it, programs that do not specify a schema will not find their tables.",
