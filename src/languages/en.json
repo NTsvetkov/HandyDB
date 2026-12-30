@@ -1271,7 +1271,7 @@
   "{0} таблици": "{0} tables",
   "При mysqldump помага --hex-blob --default-character-set=utf8mb4.": "With mysqldump, --hex-blob --default-character-set=utf8mb4 helps.",
   "Ред {0}: след DELIMITER няма знак.": "Line {0}: there is no delimiter after DELIMITER.",
-  "След ред {0} има знаци, които не са UTF-8. Файлът е с друга кодировка или съдържа двоични данни в суров вид.": "After line {0} there are characters that are not UTF-8. The file uses another character set or contains raw binary data.",
+  "След ред {0} има невалиден текст за {1}. Файлът е с друга кодировка или съдържа двоични данни в суров вид.": "After line {0} there is invalid text for {1}. The file uses another character set or contains raw binary data.",
   "{0} променя настройка на целия сървър": "{0} changes a setting of the whole server",
   "командата посочва база по име и може да пише извън избраната": "the command names a database and could write outside the selected one",
   "Ред {0}: {1}. Нищо не е изпълнено.\n{2}": "Line {0}: {1}. Nothing was run.\n{2}",

@@ -9,9 +9,35 @@ internal readonly record struct SqlFileStatement(string Text, int Line, bool Ter
 /// <summary>Чете .sql файл команда по команда, без да го зарежда целия. Разбира и файлове от mysqldump и phpMyAdmin.</summary>
 internal class SqlFileReader(string path) : IDisposable
 {
-    // Невалиден UTF-8 спира четенето, вместо знаците да се подменят незабелязано.
-    private readonly StreamReader reader = new(path, new UTF8Encoding(false, true), true,
-        new FileStreamOptions { Options = FileOptions.SequentialScan, BufferSize = 1 << 16 });
+    private readonly StreamReader reader = Open(path);
+
+    // При автоматично разпознаване на BOM StreamReader сменя и строгия декодер.
+    // Избираме го сами, за да не попадне подменен текст в базата.
+    private static StreamReader Open(string path)
+    {
+        var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
+        try
+        {
+            Span<byte> start = stackalloc byte[4];
+            var count = stream.ReadAtLeast(start, start.Length, throwOnEndOfStream: false);
+            stream.Position = 0;
+            Encoding encoding = start[..count] switch
+            {
+                [0xff, 0xfe, 0, 0] => new UTF32Encoding(false, true, true),
+                [0, 0, 0xfe, 0xff] => new UTF32Encoding(true, true, true),
+                [0xff, 0xfe, ..] => new UnicodeEncoding(false, true, true),
+                [0xfe, 0xff, ..] => new UnicodeEncoding(true, true, true),
+                _ => new UTF8Encoding(true, true)
+            };
+            return new StreamReader(stream, encoding, detectEncodingFromByteOrderMarks: false);
+        }
+        catch
+        {
+            stream.Dispose();
+            throw;
+        }
+    }
+
     private char[] buffer = new char[1 << 16];
     private int at, end;
     private string delimiter = ";";
@@ -214,7 +240,7 @@ internal class SqlFileReader(string path) : IDisposable
             }
             catch (DecoderFallbackException)
             {
-                throw new FormatException(Tr($"След ред {Line} има знаци, които не са UTF-8. Файлът е с друга кодировка или съдържа двоични данни " +
+                throw new FormatException(Tr($"След ред {Line} има невалиден текст за {reader.CurrentEncoding.WebName}. Файлът е с друга кодировка или съдържа двоични данни " +
                     $"в суров вид. ") + EncodingHint);
             }
             if (read == 0)
