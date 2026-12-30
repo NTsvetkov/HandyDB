@@ -191,6 +191,8 @@ internal sealed record FileCommand(FileAction Action, string Kind = "", string S
 {
     /// <summary>Командата зависи от нещо, което може да го няма. Ако не успее, остава само предупреждение.</summary>
     public bool Loose { get; init; }
+    /// <summary>Таблицата на тригер или правило за достъп в PostgreSQL.</summary>
+    public string OnTable { get; init; } = "";
 }
 
 /// <summary>Съдържанието на файл за PostgreSQL. Имената в Objects са „схема.име“.</summary>
@@ -201,8 +203,8 @@ internal sealed partial class PostgresFile : SqlFile
     private const string Place = $@"(?:(?<schema>{Ident})\s*\.\s*)?(?<name>{Ident})";
 
     public HashSet<string> Extensions { get; } = [];
-    /// <summary>Тригерите и правилата за достъп, които файлът създава, като „таблица.име“.</summary>
-    public HashSet<string> Attached { get; } = [];
+    /// <summary>Тригер и правило за достъп в една и съща таблица могат да имат едно и също име.</summary>
+    public HashSet<(string Schema, string Table, string Kind, string Name)> Attached { get; } = [];
     /// <summary>Последователностите, чийто номер файлът мести, като SQL изрази.</summary>
     public HashSet<string> Numbers { get; } = [];
     /// <summary>Файлът съдържа собственици и права, които не се прилагат.</summary>
@@ -255,7 +257,7 @@ internal sealed partial class PostgresFile : SqlFile
         if (command.Kind == "EXTENSION" && command.Action == FileAction.Create)
             Extensions.Add(command.Name);
         if (command.Kind is "TRIGGER" or "POLICY" && command.Action == FileAction.Run)
-            Attached.Add($"{command.Schema}.{command.Name}");
+            Attached.Add((command.Schema, command.OnTable, command.Kind, command.Name));
         if (command.Kind == "NUMBER")
             Numbers.Add(Sequence(statement));
         HasOwners |= command is { Action: FileAction.Skip, Kind: "OWNER" };
@@ -333,7 +335,8 @@ internal sealed partial class PostgresFile : SqlFile
                 throw Refuse(statement, Tr("командата трие повече от един обект или и зависимите от него"));
             if (action == "ALTER" && Moves().IsMatch(plain))
                 throw Refuse(statement, Tr("преименуване и местене не се поддържа при връщане"));
-            if (action == "COPY" && !FromFile().IsMatch(plain))
+            // При много колони FROM stdin е след първите 4000 знака, включително в нашите собствени копия.
+            if (action == "COPY" && !FromFile().IsMatch(head.Length == statement.Text.Length ? plain : WithoutQuotes(statement.Text)))
                 throw Refuse(statement, Tr("COPY се поддържа само с редове в самия файл"));
             return new(action switch
             {
@@ -342,7 +345,7 @@ internal sealed partial class PostgresFile : SqlFile
         }
         if (OnTable().Match(head) is { Success: true } on)
             return new(FileAction.Run, on.Groups["kind"].Value.ToUpperInvariant(), on.Groups["schema"].Success ? Name(on.Groups["schema"].Value) : path,
-                $"{Name(on.Groups["name"].Value)}.{Name(on.Groups["own"].Value)}");
+                Name(on.Groups["own"].Value)) { OnTable = Name(on.Groups["name"].Value) };
         if (Other().IsMatch(plain))
             return new(FileAction.Run);
         throw Refuse(statement, head.Contains('`') || head.Contains("/*!") ? Tr("файлът изглежда е за MySQL, а връзката е към PostgreSQL") : Tr("тази команда не се поддържа при връщане"));

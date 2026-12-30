@@ -470,16 +470,7 @@ internal sealed partial class TableEditor
                 Fill(field, otherRow: false);
                 return;
             }
-            var column = owner.table.Columns[field.Column];
-            var text = field.Box.Text ?? "";
-            if (text.Length == 0 && row.IsNew)
-                // Празното поле в нов ред остава на базата, която слага стойността си по подразбиране.
-                row.Changes.Remove(field.Column);
-            else
-                // Изтритото число или дата е NULL. Текст, който е бил NULL, пак става NULL, а не празен.
-                row.Set(field.Column, text.Length == 0 && column.Nullable &&
-                    (column.Numeric || column.Date != DateKind.None || row.Values[field.Column] is null) ? null
-                    : column.Numeric ? NumberText.Normalize(text) : text);
+            ApplyText(row, field.Column, owner.table.Columns[field.Column], field.Box.Text ?? "");
             field.Written = (true, row.Value(field.Column));
             owner.ChangedInForm();
         }

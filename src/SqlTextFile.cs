@@ -58,9 +58,19 @@ internal sealed class SqlTextFile
     /// <summary>Познава кодировката по началото на файла, а без означение приема UTF-8 и после Windows-1251.</summary>
     public static (string Text, Encoding Encoding) Decode(byte[] bytes)
     {
-        foreach (var marked in new Encoding[] { new UTF8Encoding(true), Encoding.Unicode, Encoding.BigEndianUnicode })
+        // При означена кодировка повредените байтове не бива да се заменят с U+FFFD и после да се запишат.
+        foreach (var marked in new Encoding[] { new UTF8Encoding(true, true), new UnicodeEncoding(false, true, true), new UnicodeEncoding(true, true, true) })
             if (bytes.AsSpan().StartsWith(marked.Preamble))
-                return Checked(marked.GetString(bytes, marked.Preamble.Length, bytes.Length - marked.Preamble.Length), marked);
+            {
+                try
+                {
+                    return Checked(marked.GetString(bytes, marked.Preamble.Length, bytes.Length - marked.Preamble.Length), marked);
+                }
+                catch (DecoderFallbackException error)
+                {
+                    throw new InvalidOperationException(Tr("Текстът не съответства на означената кодировка на файла."), error);
+                }
+            }
         try
         {
             return Checked(new UTF8Encoding(false, throwOnInvalidBytes: true).GetString(bytes), new UTF8Encoding(false));
@@ -78,6 +88,7 @@ internal sealed class SqlTextFile
     /// <summary>Байтовете за запис. Ако текстът има знаци извън старата кодировка, минава на UTF-8.</summary>
     public static (byte[] Bytes, Encoding Encoding) Encode(string text, Encoding encoding)
     {
+        Checked(text, encoding);
         try
         {
             var strict = (Encoding)encoding.Clone();
@@ -88,6 +99,10 @@ internal sealed class SqlTextFile
         {
             return Encode(text, new UTF8Encoding(false));
         }
+        catch (EncoderFallbackException error)
+        {
+            throw new InvalidOperationException(Tr("Текстът съдържа невалиден знак и не може да бъде записан."), error);
+        }
     }
 
     /// <summary>Записва първо във временен файл, за да не остане половин текст на мястото на стария.</summary>
@@ -96,7 +111,9 @@ internal sealed class SqlTextFile
     public static SqlTextFile Write(string path, string text, SqlTextFile? previous, bool checkVersion = false, string? replaced = null)
     {
         path = System.IO.Path.GetFullPath(path);
-        var target = File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
+        // При „Запиши като“ файлът може още да не съществува.
+        var target = new FileInfo(path).LinkTarget is null
+            ? path : File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
         var (bytes, encoding) = Encode(text, previous?.encoding ?? new UTF8Encoding(false));
         if (bytes.Length > MaxLength)
             throw new InvalidOperationException(Tr("Текстът е над 5 MB, а толкова е най-много за SQL таба. Раздели го на няколко файла."));

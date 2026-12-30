@@ -100,7 +100,7 @@ internal sealed partial class PostgresBrowser
                 await writer.WriteAsync($"\nCOMMIT;\n{SqlFile.Footer}\n");
                 progress.Report(new(Tr("Довършване на файла…"), 1));
             }, bom: false, newLine: "\n");
-            return new BackupResult(dump.Tables.Count, rows, dump.Views.Count, dump.Functions.Count + dump.Procedures.Count, dump.Triggers.Count, []);
+            return new BackupResult(dump.Tables.Count, rows, dump.Views.Count, dump.Functions.Count + dump.Procedures.Count, dump.Triggers.Count, dump.Notes);
         }
         catch (PostgresException error) when (!token.IsCancellationRequested)
         {
@@ -179,6 +179,12 @@ internal sealed partial class PostgresBrowser
 
     private sealed record Existing(string Kind, string Schema, string Name, string Label, string Table);
 
+    private static string LostLabel(Existing item)
+    {
+        var table = item.Schema == "public" ? item.Table : $"{item.Schema}.{item.Table}";
+        return $"{(item.Kind == "TRIGGER" ? Tr("тригер") : Tr("правило за достъп"))} {item.Name} ({table})";
+    }
+
     /// <summary>Сравнява файла с наличното в базата, без да променя нищо.</summary>
     public override async Task<RestorePlan> PlanRestoreAsync(SqlFile file, string schema, CancellationToken cancellationToken)
     {
@@ -229,8 +235,8 @@ internal sealed partial class PostgresBrowser
                     : Tr($"{Short(item.Name)} е от друг вид в „{schema}“. Избери друга база."));
         }
         var dropped = file.Objects.Where(item => item.Kind == "TABLE" && item.DroppedFirst.Count > 0).Select(item => item.Name).ToHashSet();
-        var lost = there.Where(other => other.Table.Length > 0 && dropped.Contains($"{other.Schema}.{other.Table}") && !source.Attached.Contains($"{other.Schema}.{other.Table}.{other.Name}"))
-            .Select(other => $"{(other.Kind == "TRIGGER" ? Tr("тригер") : Tr("правило за достъп"))} {other.Name} ({other.Table})").ToArray();
+        var lost = there.Where(other => other.Table.Length > 0 && dropped.Contains($"{other.Schema}.{other.Table}") &&
+            !source.Attached.Contains((other.Schema, other.Table, other.Kind, other.Name))).Select(LostLabel).ToArray();
         return new RestorePlan(schema, !found, replaced, added, created, lost, file.Objects.Where(item => item.Kind == "TABLE").Select(item => item.Name.Split('.', 2)[1]).ToHashSet(),
             problems.Count == 0 ? null : MySqlBrowser.Some(problems, 3))
         {
@@ -316,7 +322,7 @@ internal sealed partial class PostgresBrowser
         var current = await PlanRestoreAsync(file, plan.Schema, token);
         static IEnumerable<string> Names(IEnumerable<string> labels) => labels.Select(label => label.Split(" (")[0]).Order();
         if (!file.IsSame() || current.Problem is not null || current.NewDatabase != plan.NewDatabase || !Names(current.Replaced).SequenceEqual(Names(plan.Replaced)) ||
-            !Names(current.Added).SequenceEqual(Names(plan.Added)) || !Names(current.Lost).SequenceEqual(Names(plan.Lost)))
+            !Names(current.Added).SequenceEqual(Names(plan.Added)) || !current.Lost.Order().SequenceEqual(plan.Lost.Order()))
             throw new InvalidOperationException(Tr("Файлът или базата са променени след прегледа. Нищо не е изпълнено. Избери файла отново."));
         return await InDatabaseAsync(plan.Schema, plan.NewDatabase, Tr("Връщането"), (connection, warnings) => RestoreAsync(connection, (PostgresFile)file, warnings, progress, token), token);
     }, CancellationToken.None);

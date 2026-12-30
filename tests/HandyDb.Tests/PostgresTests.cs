@@ -145,7 +145,15 @@ public sealed class PostgresDatabaseTests
                 rows[0].Set(index, changed[index]);
                 await browser.SaveRowsAsync(table, columns, [rows[0]]);
                 Assert.False(rows[0].IsDirty);
-                Assert.Equal(changed[index], rows[0].Values[index]!.TrimEnd());
+                var expected = changed[index];
+                if (columns[index].Type == "timestamptz")
+                {
+                    // Сървърът връща същия момент в часовата зона на сесията, която може да не е UTC.
+                    await using var moment = admin.CreateCommand("SELECT $1::timestamptz::text");
+                    moment.Parameters.AddWithValue(expected);
+                    expected = (string)(await moment.ExecuteScalarAsync())!;
+                }
+                Assert.Equal(expected, rows[0].Values[index]!.TrimEnd());
             }
         Assert.Equal("О'НИЙЛ \\ @OLD1", rows[0].Values[^1]);
         Assert.Equal(rows[0].Values, (await Load("every_type")).Rows[0].Values);
@@ -204,6 +212,46 @@ public sealed class PostgresDatabaseTests
             other.Disconnect();
         }
         browser.Disconnect();
+    }
+
+    [Fact]
+    public async Task A_case_insensitive_collation_cannot_hide_a_concurrent_change()
+    {
+        await using var admin = Npgsql.NpgsqlDataSource.Create("Host=127.0.0.1;Port=33321;Username=postgres;Password=handy-test-root;Database=handy_demo");
+        async Task Run(string sql)
+        {
+            await using var command = admin.CreateCommand(sql);
+            await command.ExecuteNonQueryAsync();
+        }
+        await Run("""
+            CREATE SCHEMA row_checks;
+            CREATE COLLATION row_checks.folded (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+            CREATE TABLE row_checks.labels (id integer PRIMARY KEY, label text COLLATE row_checks.folded);
+            INSERT INTO row_checks.labels VALUES (1, 'abc');
+            """);
+        var browser = new PostgresBrowser("Тест", "127.0.0.1", 33321, "postgres", "handy-test-root", "handy_demo", allowWrites: true);
+        try
+        {
+            var table = new SqlTable(browser, "row_checks", "labels");
+            var columns = await browser.ColumnsAsync(table);
+            var row = new DemoRow(Assert.Single((await browser.PageAsync(table, columns, null, false, 1, 0, null, fullValues: true)).Rows));
+            row.Set(1, "mine");
+            await Run("UPDATE row_checks.labels SET label = 'ABC' WHERE id = 1");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => browser.SaveRowsAsync(table, columns, [row]));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => browser.DeleteRowsAsync(table, columns, [row]));
+            Assert.Equal("ABC", Assert.Single((await browser.PageAsync(table, columns, null, false, 1, 0, null)).Rows)[1]);
+
+            // Ключът на обикновена таблица не ограничава редовете, които идват от наследниците ѝ.
+            await Run("CREATE TABLE row_checks.child () INHERITS (row_checks.labels); INSERT INTO row_checks.child VALUES (1, 'abc')");
+            Assert.NotNull((await browser.WriteAccessAsync(table, columns)).Reason);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => browser.DeleteRowsAsync(table, columns, [row]));
+            Assert.Equal(2, await browser.CountAsync(table, columns, null, default));
+        }
+        finally
+        {
+            browser.Disconnect();
+            await Run("DROP SCHEMA row_checks CASCADE");
+        }
     }
 
     [Fact]
@@ -447,6 +495,10 @@ public sealed class PostgresDatabaseTests
             Assert.Equal(await Describe("copy_from"), await Describe("copy_from-copy"));
             const string content = """SELECT (SELECT string_agg(p::text, '|' ORDER BY id) FROM "Родител" p) || (SELECT string_agg(s::text, '|') FROM stored s)""";
             Assert.Equal(await Run("copy_from", content), await Run("copy_from-copy", content));
+            Assert.Equal(2L, await Run("copy_from-copy", "SELECT count(*) FROM zero_columns"));
+            Assert.Equal(42L, await Run("copy_from-copy", "SELECT sum(answer) FROM generated_only"));
+            Assert.Equal(5000L, await Run("copy_from-copy", "SELECT nextval('restartable')"));
+            Assert.Equal(7000, await Run("copy_from-copy", "INSERT INTO restarted DEFAULT VALUES RETURNING id"));
             Assert.Equal(4, await Run("copy_from-copy", """INSERT INTO "Родител" (code) VALUES ('нов') RETURNING id"""));
             await Assert.ThrowsAsync<InvalidOperationException>(() => second.PlanCopyAsync(server, "copy_from", null, "copy_from", default));
 
@@ -474,9 +526,13 @@ public sealed class PostgresDatabaseTests
             plan = await to.PlanCopyAsync(from, "public", ["child", "Родител", "counted", "ruled"], "нова", default);
             Assert.Equal(["child", "counted", "Родител"], plan.Existing.Keys.Order(StringComparer.Ordinal));
             Assert.Equal(["ruled"], plan.Blocked);
+            // Правило, добавено след прегледа, не бива да изчезва с презаписването на таблицата.
+            string[] chosen = ["child", "Родител", "counted"];
+            await Run("copy_to", """CREATE POLICY later ON "нова".child USING (true)""");
+            Assert.Contains("след прегледа", (await Assert.ThrowsAsync<InvalidOperationException>(() => to.CopyAsync(from, chosen, plan, true, progress, default))).Message);
+            await Run("copy_to", """DROP POLICY later ON "нова".child""");
             // Чуждият изглед пречи и нищо не се променя.
             await Run("copy_to", """CREATE VIEW "нова".outsider AS SELECT * FROM "нова".child""");
-            string[] chosen = ["child", "Родител", "counted"];
             Assert.Contains("outsider", (await Assert.ThrowsAsync<InvalidOperationException>(() => to.CopyAsync(from, chosen, plan, true, progress, default))).Message);
             Assert.Equal(4L, await Run("copy_to", """SELECT count(*) FROM "нова"."Родител" """));
             await Run("copy_to", """DROP VIEW "нова".outsider""");
@@ -667,6 +723,10 @@ public sealed class PostgresDatabaseTests
     private const string Rich = """
         CREATE SCHEMA other;
         CREATE EXTENSION pg_trgm;
+        CREATE TABLE zero_columns (); INSERT INTO zero_columns DEFAULT VALUES; INSERT INTO zero_columns DEFAULT VALUES;
+        CREATE TABLE generated_only (answer integer GENERATED ALWAYS AS (42) STORED); INSERT INTO generated_only DEFAULT VALUES;
+        CREATE SEQUENCE restartable; ALTER SEQUENCE restartable RESTART WITH 5000;
+        CREATE TABLE restarted (id integer GENERATED ALWAYS AS IDENTITY); ALTER TABLE restarted ALTER COLUMN id RESTART WITH 7000;
         CREATE TYPE other.mood AS ENUM ('да', 'не''о');
         CREATE TYPE pair AS (a integer, b other.mood[]);
         CREATE DOMAIN positive AS integer DEFAULT 1 CONSTRAINT above CHECK (VALUE > 0);
@@ -745,6 +805,10 @@ public sealed class PostgresDatabaseTests
                     (SELECT string_agg(s::text, '|') FROM stored s) || (SELECT count(*) FROM base)
                 """;
             Assert.Equal(await Run("dump_from", content), await Run("dump_to", content));
+            Assert.Equal(2L, await Run("dump_to", "SELECT count(*) FROM zero_columns"));
+            Assert.Equal(42L, await Run("dump_to", "SELECT sum(answer) FROM generated_only"));
+            Assert.Equal(5000L, await Run("dump_to", "SELECT nextval('restartable')"));
+            Assert.Equal(7000, await Run("dump_to", "INSERT INTO restarted DEFAULT VALUES RETURNING id"));
             Assert.Equal(4, await Run("dump_to", """INSERT INTO "Родител" (code) VALUES ('нов') RETURNING id"""));
             Assert.Equal(20, await Run("dump_to", "INSERT INTO child (parent) VALUES (1) RETURNING id"));
 
@@ -753,6 +817,11 @@ public sealed class PostgresDatabaseTests
             plan = await server.PlanRestoreAsync(file, "dump_to", default);
             Assert.Contains(plan.Replaced, item => item.StartsWith("child ("));
             Assert.Equal(["тригер extra (child)"], plan.Lost);
+            // Едноименният тригер от файла няма да възстанови правилото за достъп.
+            await Run("dump_to", """CREATE POLICY logged ON "Родител" USING (true)""");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => server.RestoreAsync(file, plan, progress, default));
+            plan = await server.PlanRestoreAsync(file, "dump_to", default);
+            Assert.Contains("правило за достъп logged (Родител)", plan.Lost);
             await server.RestoreAsync(file, plan, progress, default);
             Assert.Equal(2L, await Run("dump_to", "SELECT count(*) FROM child"));
             Assert.Equal("handy_editor true", await Run("dump_to", "SELECT tableowner || ' ' || has_table_privilege('handy_reader', 'child', 'SELECT') FROM pg_tables WHERE tablename = 'child'"));
@@ -819,6 +888,15 @@ public sealed class PostgresFileTests
     [InlineData("INSERT INTO a VALUES ('\\'), (E'\\';'), (U&'a''b');", "Insert TABLE public.a")]
     [InlineData("ALTER TABLE ONLY public.a OWNER TO someone; GRANT ALL ON a TO b; DROP TABLE IF EXISTS a;", "Drop TABLE public.a")]
     public void Reads_commands(string sql, string expected) => Assert.Equal(expected, Assert.Single(Read(sql)));
+
+    [Fact]
+    public void Reads_copy_with_a_long_column_list()
+    {
+        var columns = string.Join(", ", Enumerable.Range(1, 350).Select(i => $"\"column_number_{i}\""));
+        Assert.True(columns.Length > 4000);
+        Assert.Equal("Rows TABLE public.wide", Assert.Single(Read($"COPY wide ({columns}) FROM stdin;\n\\.\n")));
+        Assert.Throws<FormatException>(() => Read($"COPY wide ({columns}, \"FROM stdin\") TO stdout;\n\\.\n"));
+    }
 
     [Theory]
     [InlineData("DROP TABLE a CASCADE;")]

@@ -583,7 +583,8 @@ public abstract class DatabaseTests(uint port) : IAsyncLifetime
             var progress = new Progress<TransferProgress>();
             var result = await root.BackupAsync("copy_from", null, path, progress, default);
             Assert.Equal((4, 2, 2, 1), (result.Tables, result.Views, result.Routines, result.Triggers));
-            Assert.Contains("broken", Assert.Single(result.Warnings));
+            Assert.Contains(result.Warnings, warning => warning.Contains("broken"));
+            Assert.Contains(result.Warnings, warning => warning.Contains("InnoDB"));
 
             var file = SqlFile.Scan(path, progress, default);
             var plan = await root.PlanRestoreAsync(file, "copy_to", default);

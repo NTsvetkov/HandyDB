@@ -43,6 +43,7 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
     /// <summary>Файлът, от който е текстът, ако има такъв.</summary>
     public SqlTextFile? File => file;
     public bool HasUnsavedFile => file is not null && !editor.Document.UndoStack.IsOriginalFile;
+    public bool IsSaving => saving || Results.Any(view => view.Editor.IsSaving);
     /// <summary>Сменен е файлът или това дали е записан.</summary>
     public event Action? FileChanged;
     /// <summary>Показва таба, в който файлът вече е отворен. False, ако няма такъв.</summary>
@@ -374,7 +375,7 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
         try
         {
             var opened = await Task.Run(() => SqlTextFile.Read(path));
-            if (OpenInNew is null || file is null && !IsWriting && string.IsNullOrWhiteSpace(editor.Text))
+            if (OpenInNew is null || file is null && !saving && !IsWriting && string.IsNullOrWhiteSpace(editor.Text))
             {
                 Show(opened);
                 FocusEditor();
@@ -416,19 +417,19 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
             else if ((replaced = await Task.Run(() => SqlTextFile.PrintOf(path!))) != file!.Print && !await Ui.ConfirmAsync(owner, Tr("Файлът е променен"),
                 Tr($"Друга програма е променила или изтрила {path}, след като е отворен тук. Да запиша ли текста от таба на негово място?"), Tr("Запиши")))
                 return false;
-            var (text, version, previous) = (editor.Text, editor.Document.Version, file);
+            if (Browser is SqliteBrowser local)
+                local.CheckOutputPath(path!);
+            var (text, previous) = (editor.Text, file);
             var saved = await Task.Run(() => SqlTextFile.Write(path!, text, previous, checkVersion: !picked, replaced));
             file = saved;
-            // Докато дискът пише, човекът може да е продължил с текста.
-            if (editor.Document.Version.CompareAge(version) == 0)
-                editor.Document.UndoStack.MarkAsOriginalFile();
-            else
-                editor.Document.UndoStack.DiscardOriginalFileMarker();
+            var current = FinishFileSave(editor.Document, saved.Text);
             status.Text = previous is not null && previous.EncodingName != saved.EncodingName
                 ? Tr($"Записано в {saved.Path}. Има знаци извън {previous.EncodingName}, затова файлът вече е {saved.EncodingName}.")
                 : Tr($"Записано в {saved.Path}.");
+            if (!current)
+                status.Text += Tr(" По-новите промени в таба още не са записани.");
             FileChanged?.Invoke();
-            return true;
+            return current;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
         {
@@ -441,19 +442,39 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
         }
     }
 
+    // Успешният запис на стара версия не е разрешение да се затвори табът.
+    internal static bool FinishFileSave(AvaloniaEdit.Document.TextDocument document, string saved)
+    {
+        if (document.Text != saved)
+        {
+            document.UndoStack.DiscardOriginalFileMarker();
+            return false;
+        }
+        document.UndoStack.MarkAsOriginalFile();
+        return true;
+    }
+
     /// <summary>Пита за незаписания файл. Връща true, ако е записан или промените не са нужни.</summary>
-    public async Task<bool> CloseFileAsync() => !HasUnsavedFile || TopLevel.GetTopLevel(this) is not Window owner ||
-        await Ui.AskSaveAsync(owner, Tr($"Има незаписани промени в „{file!.Name}“. Да ги запиша ли?")) switch
+    public async Task<bool> CloseFileAsync()
+    {
+        if (saving)
+            return false;
+        if (!HasUnsavedFile)
+            return true;
+        if (TopLevel.GetTopLevel(this) is not Window owner)
+            return false;
+        return await Ui.AskSaveAsync(owner, Tr($"Има незаписани промени в „{file!.Name}“. Да ги запиша ли?")) switch
         {
             true => await SaveFileAsync(),
             false => true,
             null => false
         };
+    }
 
     /// <summary>Затварянето би загубило текст: незаписан файл или заявка, която не е в историята.</summary>
     public bool HasUnsavedText => IsWriting || (file is null ? HasUnsavedQuery : HasUnsavedFile);
 
-    private bool HasUnsavedQuery => editor.Text.Trim() is { Length: > 0 } text && text != inHistory;
+    private bool HasUnsavedQuery => editor.Text.Trim() is { Length: > 0 } text && (text != inHistory || !QueryHistory.Contains(text));
 
     /// <summary>В резултат от заявка има променени редове, които още не са записани.</summary>
     public bool HasUnsavedRows => Results.Any(view => view.Editor.IsSaving || view.Editor.CountChanges() > 0);
@@ -467,7 +488,8 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
             if (!await view.Editor.CloseAsync())
                 return false;
         }
-        return true;
+        // Докато друг резултат се записва, в предишния може да има нова промяна.
+        return !HasUnsavedRows;
     }
 
     /// <summary>Записва променените редове, без да пита за тях, а после и файла.</summary>
@@ -479,7 +501,7 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
             if (!await view.Editor.SaveChangesAsync())
                 return false;
         }
-        return !HasUnsavedFile || await SaveFileAsync();
+        return !saving && (!HasUnsavedFile || await SaveFileAsync()) && !HasUnsavedRows;
     }
 
     // Въпросът се отнася за видимия резултат, а и редакторът пита само когато е в прозореца.
@@ -492,6 +514,11 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
     /// <summary>Изпълнената заявка остава в историята. За друг текст пита, защото затварянето го губи.</summary>
     public async Task<bool> CloseAsync()
     {
+        if (saving)
+        {
+            status.Text = Tr("Записът още тече. Изчакай го.");
+            return false;
+        }
         if (IsWriting)
         {
             status.Text = Tr("Още се записва. Изчакай или натисни „Прекъсни“, за да видиш какво е останало.");
@@ -502,11 +529,11 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
         if (file is not null)
         {
             if (await CloseFileAsync())
-                return true;
+                return !HasUnsavedRows;
             FocusEditor();
             return false;
         }
-        if (!HasUnsavedText || TopLevel.GetTopLevel(this) is not Window owner ||
+        if (!HasUnsavedText || TopLevel.GetTopLevel(this) is Window owner &&
             await Ui.ConfirmAsync(owner, Tr("Затваряне на SQL таб"),
                 Tr("Текстът не е изпълнен в този вид и не е в историята. Да затворя ли таба без него?"), Tr("Затвори")))
             return true;

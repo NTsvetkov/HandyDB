@@ -184,7 +184,8 @@ internal sealed partial class MySqlBrowser
             result = await CopyAsync(connection, plan, sink, progress, token);
             progress.Report(new(Tr("Довършване на файла…"), 1));
         });
-        return result!;
+        var saved = result!;
+        return saved with { Warnings = [.. plan.Notes, .. saved.Warnings] };
     }, CancellationToken.None);
 
     /// <summary>

@@ -34,6 +34,17 @@ public sealed class QuerySourceTests
     public void RefusesEverythingElse(string sql) => Assert.Null(QuerySource.Read(sql, SqlDialect.MySql));
 
     [Fact]
+    public void The_monitor_with_most_of_the_title_bar_determines_the_restored_size()
+    {
+        (PixelRect, double)[] screens = [(new(0, 0, 3840, 2080), 2), (new(3840, 0, 2560, 1400), 1.25)];
+        var saved = new WindowPlace(3720, 50, 1500, 1100, false);
+        var expected = (3720, 50, 1500d, 1100d);
+        Assert.Equal(expected, WindowPlace.Fit(saved, screens));
+        Assert.Equal(expected, WindowPlace.Fit(saved, [screens[1], screens[0]]));
+        Assert.Equal((3720, 50, 1500d, 1040d), WindowPlace.Fit(saved, screens[..1]));
+    }
+
+    [Fact]
     public void WindowReturnsOnlyToAScreenThatIsThere()
     {
         (PixelRect, double)[] screens = [(new(0, 0, 1920, 1040), 1), (new(1920, 0, 2560, 1400), 1.25)];

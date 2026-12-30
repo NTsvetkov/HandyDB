@@ -1,7 +1,45 @@
+using System.Text;
+
 namespace HandyDb.Tests;
 
 public sealed class SqlFileTests
 {
+    [Theory]
+    [InlineData(65001)]
+    [InlineData(1200)]
+    [InlineData(1201)]
+    [InlineData(12000)]
+    [InlineData(12001)]
+    public void A_byte_order_mark_does_not_allow_damaged_dump_data(int codePage)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var encoding = Encoding.GetEncoding(codePage);
+            const string sql = "INSERT INTO t VALUES ('Ж�')";
+            File.WriteAllText(path, sql + ";", encoding);
+            using (var reader = new SqlFileReader(path))
+                Assert.Equal(sql, reader.Next()?.Text);
+
+            var bytes = File.ReadAllBytes(path);
+            // Повреден знак в самия текст или недовършен последен знак в коментар.
+            if (codePage == 65001)
+                bytes[encoding.GetPreamble().Length + "INSERT INTO t VALUES ('".Length] = 0xff;
+            else
+                bytes = [.. bytes, .. encoding.GetBytes("-- "), 0x41];
+            File.WriteAllBytes(path, bytes);
+            using var broken = new SqlFileReader(path);
+            Assert.Throws<FormatException>(() =>
+            {
+                while (broken.Next() is not null) { }
+            });
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     [Fact]
     public void Reads_foreign_dumps_and_refuses_to_leave_the_chosen_database()
     {

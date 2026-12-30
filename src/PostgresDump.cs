@@ -219,6 +219,7 @@ internal sealed class PostgresDump
         var definitions = new Dictionary<Node, Definition>();
         List<DumpStep> checks = [], indexes = [], attached = [], links = [], numbers = [], triggers = [], comments = [];
         var rows = new Dictionary<Node, DumpStep>();
+        var sequenceValues = await SequenceValuesAsync();
         foreach (var group in all.Select(node => items[node]).GroupBy(item => item.Schema))
         {
             var schema = group.Key;
@@ -360,20 +361,49 @@ internal sealed class PostgresDump
                 """);
         }
 
+        // pg_sequence_last_value е NULL и след RESTART или setval(..., false), докато някой не поиска следващия номер.
+        // Само тогава четем самите последователности, на групи, включително тези на identity колоните.
+        async Task<Dictionary<long, string>> SequenceValuesAsync()
+        {
+            var ids = all.Where(node => items[node].Kind == "S").Select(node => node.Id)
+                .Concat(owned.Where(link => link.Identity && all.Contains(link.Table)).Select(link => link.Sequence.Id)).ToArray();
+            Dictionary<long, string> values = [];
+            if (ids.Length == 0)
+                return values;
+            var states = await Read("""
+                SELECT s.seqrelid::int8, s.seqrelid::regclass::text, has_sequence_privilege(s.seqrelid, 'SELECT'),
+                    CASE WHEN has_sequence_privilege(s.seqrelid, 'USAGE, SELECT') THEN pg_sequence_last_value(s.seqrelid) END
+                FROM pg_sequence s WHERE s.seqrelid = ANY (@ids::oid[])
+                """, reader => (Id: reader.GetInt64(0), Name: reader.GetString(1), CanRead: reader.GetBoolean(2), Value: reader.IsDBNull(3) ? (long?)null : reader.GetInt64(3)), ids);
+            foreach (var state in states)
+                if (state.Value is { } value)
+                    values[state.Id] = FormattableString.Invariant($"{value}, true");
+            if (states.Where(state => state.Value is null && !state.CanRead).Select(state => state.Name).ToArray() is { Length: > 0 } missing)
+                Notes.Add(Tr($"Без право SELECT не може да се запази точният следващ номер на {MySqlBrowser.Some(missing)}."));
+            // Имената са изписани от regclass с кавичките и схемата им при search_path = pg_catalog.
+            foreach (var group in states.Where(state => state.Value is null && state.CanRead).Chunk(64))
+            {
+                var sql = string.Join(" UNION ALL ", group.Select(state => $"SELECT {state.Id}::int8, last_value, is_called FROM {state.Name}"));
+                foreach (var (id, value, called) in await Read(sql, reader => (reader.GetInt64(0), reader.GetInt64(1), reader.GetBoolean(2))))
+                    values[id] = FormattableString.Invariant($"{value}, {(called ? "true" : "false")}");
+            }
+            return values;
+        }
+
         async Task SequencesAsync(string schema, Item[] sequences)
         {
             if (sequences.Length == 0)
                 return;
-            foreach (var (id, options, value) in await Read($"""
-                SELECT s.seqrelid::int8, 'AS ' || format_type(s.seqtypid, NULL) || ' ' || {SequenceOptions}, {SequenceValue}
+            foreach (var (id, options) in await Read($"""
+                SELECT s.seqrelid::int8, 'AS ' || format_type(s.seqtypid, NULL) || ' ' || {SequenceOptions}
                 FROM pg_sequence s WHERE s.seqrelid = ANY (@ids::oid[])
-                """, reader => (reader.GetInt64(0), reader.GetString(1), reader.IsDBNull(2) ? (long?)null : reader.GetInt64(2)), sequences.Select(item => item.Node.Id)))
+                """, reader => (reader.GetInt64(0), reader.GetString(1)), sequences.Select(item => item.Node.Id)))
             {
                 var node = new Node('c', id);
                 var name = Quote(items[node].Name);
                 definitions[node] = new("SEQUENCE", $"CREATE SEQUENCE {name} {options}", $"DROP SEQUENCE IF EXISTS {name}")
                 {
-                    After = value is null ? "" : $"SELECT setval({Literal(name)}, {value}, true)"
+                    After = sequenceValues.TryGetValue(id, out var value) ? $"SELECT setval({Literal(name)}, {value})" : ""
                 };
             }
         }
@@ -390,7 +420,7 @@ internal sealed class PostgresDump
                     CASE WHEN a.attcollation <> t.typcollation THEN ' COLLATE ' || quote_ident(cn.nspname) || '.' || quote_ident(co.collname) ELSE '' END,
                     a.attnotnull AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = a.attrelid AND k.contype = 'n' AND NOT k.convalidated AND k.conkey[1] = a.attnum),
                     a.attidentity::text, a.attgenerated::text, COALESCE(pg_get_expr(d.adbin, d.adrelid), ''),
-                    CASE WHEN s.seqrelid IS NULL THEN '' ELSE {SequenceOptions} END, CASE WHEN s.seqrelid IS NULL THEN NULL ELSE {SequenceValue} END
+                    CASE WHEN s.seqrelid IS NULL THEN '' ELSE {SequenceOptions} END, s.seqrelid::int8
                 FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
                 LEFT JOIN pg_collation co ON co.oid = a.attcollation LEFT JOIN pg_namespace cn ON cn.oid = co.collnamespace
                 LEFT JOIN pg_depend o ON a.attidentity <> '' AND o.classid = 'pg_class'::regclass AND o.refclassid = 'pg_class'::regclass
@@ -399,7 +429,7 @@ internal sealed class PostgresDump
                 WHERE a.attrelid = ANY (@ids::oid[]) AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attrelid, a.attnum
                 """, reader => (Table: new Node('c', reader.GetInt64(0)), Name: reader.GetString(1), Type: reader.GetString(2), Collation: reader.GetString(3), Required: reader.GetBoolean(4),
                     Identity: reader.GetString(5), Generated: reader.GetString(6), Default: reader.GetString(7), Options: reader.GetString(8),
-                    Value: reader.IsDBNull(9) ? (long?)null : reader.GetInt64(9)), ids)).ToLookup(column => column.Table);
+                    Sequence: reader.IsDBNull(9) ? (long?)null : reader.GetInt64(9)), ids)).ToLookup(column => column.Table);
 
             var constraints = (await Read("""
                 SELECT k.conrelid::int8, k.conname, k.contype::text, pg_get_constraintdef(k.oid), k.convalidated, k.confrelid::int8, k.conparentid <> 0
@@ -441,8 +471,8 @@ internal sealed class PostgresDump
                         if (column.Identity.Length > 0 && !Attached(node))
                         {
                             line += $" GENERATED {(column.Identity == "a" ? "ALWAYS" : "BY DEFAULT")} AS IDENTITY{(column.Options.Length > 0 ? $" ({column.Options})" : "")}";
-                            if (column.Value is { } value)
-                                numbers.Add(new(DumpPart.Finish, "NUMBER", schema, item.Name, $"SELECT setval(pg_get_serial_sequence({Literal(name)}, {Literal(column.Name)}), {value}, true)"));
+                            if (column.Sequence is { } sequence && sequenceValues.TryGetValue(sequence, out var value))
+                                numbers.Add(new(DumpPart.Finish, "NUMBER", schema, item.Name, $"SELECT setval(pg_get_serial_sequence({Literal(name)}, {Literal(column.Name)}), {value})"));
                         }
                         else if (column.Default.Length > 0)
                             line += $" DEFAULT {column.Default}";
@@ -475,9 +505,10 @@ internal sealed class PostgresDump
                     create += link.Partition ? $";\nALTER TABLE {parent} ATTACH PARTITION {name} {bound}" : $";\nALTER TABLE {name} INHERIT {parent}";
                 }
                 definitions[node] = new("TABLE", create, $"DROP TABLE IF EXISTS {name}");
-                if (item.Kind == "r" && copied.Count > 0)
+                if (item.Kind == "r")
                 {
-                    var target = $"{name} ({string.Join(", ", copied)})";
+                    // Дори таблица само с изчисляеми колони или с нула колони има редове. COPY ги представя с празни редове.
+                    var target = copied.Count == 0 ? name : $"{name} ({string.Join(", ", copied)})";
                     rows[node] = new(DumpPart.Rows, "TABLE", schema, item.Name, $"COPY {target} TO stdout") { Into = $"COPY {target} FROM stdin", Rows = item.Rows, Bytes = item.Bytes };
                 }
                 if (secured)
@@ -538,7 +569,6 @@ internal sealed class PostgresDump
 
     private const string SequenceOptions = "format('START WITH %s INCREMENT BY %s MINVALUE %s MAXVALUE %s CACHE %s%s', s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, " +
         "CASE WHEN s.seqcycle THEN ' CYCLE' ELSE '' END)";
-    private const string SequenceValue = "CASE WHEN has_sequence_privilege(s.seqrelid, 'USAGE, SELECT') THEN pg_sequence_last_value(s.seqrelid) END";
 
     /// <summary>Команди, които се прескачат, ако обектът вече е там.</summary>
     private static string Tolerant(IEnumerable<string> statements, string errors, string otherwise)

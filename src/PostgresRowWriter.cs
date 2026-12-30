@@ -67,8 +67,11 @@ internal static class PostgresRowWriter
             if (column.Primary)
                 conditions.Add($"{Name(column)} = @old{i}");
             // json и point нямат равенство, а при citext и interval то приема и различно изписани стойности.
-            if (!ComparesExactly(column))
-                conditions.Add($"{Name(column)}::text = @old{i}");
+            // Недетерминирана подредба може да счита различни текстове за равни. Условието по ключа отгоре остава за индекса.
+            if (column.Type is "text" or "varchar" or "bpchar")
+                conditions.Add($"{Name(column)} COLLATE \"C\" = @old{i}");
+            else if (!ComparesExactly(column))
+                conditions.Add($"{Name(column)}::text COLLATE \"C\" = @old{i}");
             else if (!column.Primary)
                 conditions.Add($"{Name(column)} = @old{i}");
         }
@@ -76,7 +79,7 @@ internal static class PostgresRowWriter
     }
 
     private static bool ComparesExactly(SqlColumn column) => column.Type is "int2" or "int4" or "int8" or "numeric" or "float4" or "float8" or
-        "text" or "varchar" or "bpchar" or "bool" or "uuid" or "date" or "timestamp" or "timestamptz" or "inet" or "cidr";
+        "bool" or "uuid" or "date" or "timestamp" or "timestamptz" or "inet" or "cidr";
 
     private static string? Value(SqlColumn column, string? value)
     {

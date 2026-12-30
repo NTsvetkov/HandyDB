@@ -78,9 +78,9 @@ internal sealed partial class PostgresBrowser
             (item.Name == name && item.Schema == (server is null ? "public" : target) || $"{item.Schema}.{item.Name}" == name))).Distinct().ToArray();
         if (kept.Length > 0)
             notes.Add(Tr($"Процедури и функции, които вече ги има в „{target}“ и остават както са: {MySqlBrowser.Some(kept)}."));
-        var own = dump.Steps.Where(step => step.Kind is "TRIGGER" or "POLICY").Select(step => (moved(step.Schema), step.Name, step.Object)).ToHashSet();
-        var lost = there.Where(item => item.Table.Length > 0 && replaced.Contains((item.Schema, item.Table)) && !own.Contains((item.Schema, item.Table, item.Name)))
-            .Select(item => $"{item.Name} ({item.Table})").ToArray();
+        var own = dump.Steps.Where(step => step.Kind is "TRIGGER" or "POLICY").Select(step => (moved(step.Schema), step.Name, step.Kind, step.Object)).ToHashSet();
+        var lost = there.Where(item => item.Table.Length > 0 && replaced.Contains((item.Schema, item.Table)) && !own.Contains((item.Schema, item.Table, item.Kind, item.Name)))
+            .Select(LostLabel).ToArray();
         var extensions = dump.Steps.Where(step => step.Kind == "EXTENSION").Select(step => step.Name).ToArray();
         if (extensions.Except(await ReadAsync("SELECT name::text FROM pg_available_extensions", reader => reader.GetString(0), token)).ToArray() is { Length: > 0 } missing)
             problems.Add(Tr($"На сървъра получател не са инсталирани разширенията {string.Join(", ", missing)}."));
@@ -105,7 +105,7 @@ internal sealed partial class PostgresBrowser
         if (plan.Problem is not null)
             throw new InvalidOperationException(plan.Problem);
         if (plan.NewDatabase != reviewed.NewDatabase || plan.Blocked.Count > 0 || !plan.Names.Order().SequenceEqual(names.Order()) ||
-            !plan.Existing.Keys.Order().SequenceEqual(reviewed.Existing.Keys.Where(names.Contains).Order()))
+            !plan.Existing.Keys.Order().SequenceEqual(reviewed.Existing.Keys.Where(names.Contains).Order()) || plan.Lost.Except(reviewed.Lost).Any())
             throw new InvalidOperationException(Tr($"Нещо е променено след прегледа. Нищо в „{plan.Schema}“ не е копирано. Натисни „Провери“ и опитай отново."));
         await LockAsync(source, dump, token);
 

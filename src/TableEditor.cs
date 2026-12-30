@@ -63,6 +63,7 @@ internal sealed partial class TableEditor : UserControl, ISaves
     public bool IsSaving => saving;
     private bool wholeColumns;
     private bool picking;
+    private bool editingLongText;
     private long liveOffset;
 
     /// <summary>Промените чакат, докато се запишат всички заедно. Иначе всеки ред се записва при преместване.</summary>
@@ -369,7 +370,8 @@ internal sealed partial class TableEditor : UserControl, ISaves
         return 0;
     }
 
-    private bool CanEdit(Cell cell) => !readOnly && !table.Columns[cell.Column].Generated && !pageRows[cell.Row].Deleted &&
+    private bool CanEdit(Cell cell) => !readOnly && cell.Row >= 0 && cell.Row < pageRows.Count &&
+        !table.Columns[cell.Column].Generated && !pageRows[cell.Row].Deleted &&
         (!primary[cell.Column] || pageRows[cell.Row].IsNew);
 
     private DemoRow[] SelectedRows => [.. pageRows.Skip(Math.Min(anchor.Row, current.Row)).Take(Math.Abs(anchor.Row - current.Row) + 1)];
@@ -400,6 +402,7 @@ internal sealed partial class TableEditor : UserControl, ISaves
             var columns = SelectedColumns;
             var editable = columns.All(column => !table.Columns[column].Generated && (!primary[column] || SelectedRows.All(row => row.IsNew)));
             var texts = editable && columns.All(column => table.Columns[column] is { Numeric: false, Date: DateKind.None, Choices: null });
+            yield return ValueItem(Tr("Празен текст"), texts, (_, _) => "");
             // Всяка клетка получава свой UUID, а часът е един за целия избор.
             yield return ValueItem(Tr("Нов UUID"), texts, (_, _) => Guid.NewGuid().ToString());
             var onlyDates = columns.All(column => table.Columns[column].Date == DateKind.Date);
@@ -466,7 +469,7 @@ internal sealed partial class TableEditor : UserControl, ISaves
 
     public bool CanClose()
     {
-        if (saving)
+        if (saving || editingLongText)
             return false;
         AcceptCell();
         if (!pageRows.Any(IsPending))
@@ -490,7 +493,7 @@ internal sealed partial class TableEditor : UserControl, ISaves
     /// <summary>Пита при незаписани промени. Връща true, ако табът може да се затвори.</summary>
     public async Task<bool> CloseAsync()
     {
-        if (saving)
+        if (saving || editingLongText)
             return false;
         var changes = CountChanges();
         if (changes == 0)
@@ -1151,10 +1154,24 @@ internal sealed partial class TableEditor : UserControl, ISaves
         if (editing is not { } cell)
             return;
 
-        pageRows[cell.Row].Set(cell.Column,
-            table.Columns[cell.Column].Numeric ? NumberText.Normalize(buffer, separator) : buffer);
+        ApplyText(pageRows[cell.Row], cell.Column, table.Columns[cell.Column], buffer, separator);
         StopEditing();
-        ReportPending(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
+        ReportPending(pageRows[cell.Row].IsDirty ? Tr("Незаписана промяна · Enter на последното поле или „Запиши“") : "");
+    }
+
+    /// <summary>Писането в клетката, дългия текст и формата има едно и също значение.</summary>
+    internal static void ApplyText(DemoRow row, int index, Column column, string text, string? separator = null)
+    {
+        // F2 и излизане без писане не заменя NULL, празен текст или стойност по подразбиране.
+        // Менюто задава изрично NULL и празен текст, включително в нов ред.
+        if (text == (row.Value(index) ?? ""))
+            return;
+        if (text.Length == 0 && row.IsNew)
+            row.Changes.Remove(index);
+        else
+            row.Set(index, text.Length == 0 && column.Nullable &&
+                (column.Numeric || column.Date != DateKind.None || row.Values[index] is null) ? null
+                : column.Numeric ? NumberText.Normalize(text, separator) : text);
     }
 
     private void StopEditing()
@@ -1415,9 +1432,10 @@ internal sealed partial class TableEditor : UserControl, ISaves
         var inForm = InForm;
         AcceptCell();
         var cell = current;
+        var row = pageRows[cell.Row];
         var editor = new TextBox
         {
-            Text = pageRows[cell.Row].Value(cell.Column),
+            Text = row.Value(cell.Column),
             AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
             MinHeight = 120, VerticalAlignment = VerticalAlignment.Stretch
         };
@@ -1444,13 +1462,21 @@ internal sealed partial class TableEditor : UserControl, ISaves
 
         async Task FinishLongEdit()
         {
-            if (TopLevel.GetTopLevel(this) is Window window && await dialog.ShowDialog<bool>(window))
+            editingLongText = true;
+            try
             {
-                pageRows[cell.Row].Set(cell.Column, editor.Text ?? "");
-                Refresh();
-                ReportPending(Tr("Незаписана промяна · Enter на последното поле или „Запиши“"));
+                if (TopLevel.GetTopLevel(this) is Window window && await dialog.ShowDialog<bool>(window) && pageRows.Contains(row))
+                {
+                    ApplyText(row, cell.Column, table.Columns[cell.Column], editor.Text ?? "");
+                    Refresh();
+                    ReportPending(row.IsDirty ? Tr("Незаписана промяна · Enter на последното поле или „Запиши“") : "");
+                }
             }
-            ReturnFocus(inForm);
+            finally
+            {
+                editingLongText = false;
+                ReturnFocus(inForm);
+            }
         }
     }
 

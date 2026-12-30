@@ -11,7 +11,7 @@ internal sealed class DropWindow : TransferWindow
     private readonly TextBox typed = new() { Width = 300, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly Button copy = Ui.Button(Tr("Направи копие в .sql…"), Ui.Icons.Save);
     private DropPlan? plan;
-    private string? saved;
+    private SavedBackup? saved;
 
     /// <param name="names">Null изтрива цялата база или схема.</param>
     /// <param name="guard">Пази отворените табове и после затваря тези на изтритото.</param>
@@ -44,13 +44,19 @@ internal sealed class DropWindow : TransferWindow
         typed.TextChanged += (_, _) => Ready();
         copy.Click += async (_, _) =>
         {
-            copy.IsEnabled = typed.IsEnabled = false;
-            saved = await SaveBackupAsync(schema, names) ?? saved;
+            Start.IsEnabled = copy.IsEnabled = typed.IsEnabled = false;
+            saved = await SaveBackupAsync(schema, names);
             Ready();
         };
         Start.Click += async (_, _) =>
         {
             if (plan is not { } reviewed || !Start.IsEnabled)
+                return;
+            if (saved is not null && !File.Exists(saved.Path))
+                saved = null;
+            if (saved is { Warnings.Count: > 0 } backup && !await Ui.ConfirmAsync(this, Tr("Изтрий завинаги"),
+                Tr($"Копието в {backup.Path} може да е непълно. Да продължа ли с изтриването въпреки предупрежденията?"),
+                Tr("Изтрий завинаги"), string.Join("\n", backup.Warnings)))
                 return;
             // За база или схема вече е изписано името ѝ.
             if (names is not null && saved is null && !await Ui.ConfirmAsync(this, Tr("Изтриване без копие"),
@@ -70,7 +76,7 @@ internal sealed class DropWindow : TransferWindow
                 return;
             }
             done((names is null ? Tr($"{(browser.HasContainerSchema ? Tr("Схемата") : Tr("Базата"))} „{schema}“ е изтрита.") : names is [var single] ? Tr($"„{single}“ е изтрита.") : Tr($"Изтрити са {names.Count:N0} таблици от „{container}“.")) +
-                (saved is null ? "" : Tr($" Копието е в {saved}")));
+                (saved is null ? "" : Tr($" Копието е в {saved.Path}")));
             Close();
         };
     }

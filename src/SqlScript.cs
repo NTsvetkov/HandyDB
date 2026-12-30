@@ -94,17 +94,16 @@ internal static partial class SqlScript
     /// <summary>Има парола като текст. Важи и за заявки, които няма да се изпълнят, защото и те влизат в историята.</summary>
     public static bool HasPassword(string sql, SqlDialect dialect)
     {
-        if (dialect.IsSqlServer && PasswordCall().IsMatch(sql))
+        // И в коментари, и във вложен SQL като DO $$ … $$ и EXEC('…').
+        if (dialect.IsSqlServer && PasswordCall().IsMatch(sql) || ConnectionPassword().IsMatch(sql))
             return true;
         var parts = Parts(sql, dialect);
         for (var i = 0; i < parts.Length; i++)
-            // В низ за връзка, например при CREATE SUBSCRIPTION, dblink и OPENROWSET.
-            if (parts[i].Kind == SqlTokenKind.Quoted && ConnectionPassword().IsMatch(sql.AsSpan(parts[i].Start, parts[i].End - parts[i].Start)))
-                return true;
             // И MASTER_PASSWORD, SOURCE_PASSWORD, @rmtpassword и подобни.
-            else if (parts[i].IsWord && parts[i].Text.EndsWith("PASSWORD", StringComparison.Ordinal) || parts[i].Is("IDENTIFIED", "SECRET", "SP_ADDLOGIN"))
+            if (parts[i].IsWord && parts[i].Text.EndsWith("PASSWORD", StringComparison.Ordinal) || parts[i].Is("IDENTIFIED", "SECRET", "SP_ADDLOGIN"))
                 for (var next = i + 1; next < parts.Length && next <= i + 5; next++)
-                    if (parts[next].Kind == SqlTokenKind.Quoted)
+                    if (parts[next].Kind == SqlTokenKind.Quoted || dialect.IsSqlServer && parts[next].Kind == SqlTokenKind.Number &&
+                        parts[next].Text.StartsWith("0X", StringComparison.Ordinal))
                         return true;
         return false;
     }
@@ -112,7 +111,7 @@ internal static partial class SqlScript
     /// <summary>Извикване, в което паролата е само поредна стойност и нищо до нея не го казва.</summary>
     [GeneratedRegex(@"\b(sp_setapprole|sp_addapprole|sp_approlepassword|sp_addlogin|sp_password|sp_addlinkedsrvlogin|openrowset\W*\((?!\s*bulk\b))", RegexOptions.IgnoreCase)]
     internal static partial Regex PasswordCall();
-    [GeneratedRegex(@"\b(password|pwd)\s*=\s*[^\s;]|://[^\s/:@]+:[^\s/@]+@", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\b(password|pwd)\s*=\s*[^\s;]|://[^\s/:@]+:[^\s/@]+@|\b(password|identified\s+by|secret)\s+([en]?['""]|\$)", RegexOptions.IgnoreCase)]
     private static partial Regex ConnectionPassword();
 
     private static bool ControlsTransaction(Part[] parts, SqlDialect dialect)
@@ -183,11 +182,15 @@ internal static partial class SqlScript
         // В PostgreSQL CREATE TABLE … AS WITH може да променя други таблици.
         if (dialect.IsPostgres && parts[0].Is("CREATE") && parts.Take(4).Any(part => part.Is("TABLE")))
             start = Array.FindIndex(parts, part => part.Is("AS")) is >= 0 and var from ? from : parts.Length;
-        else if (parts[0].Is("GRANT", "REVOKE", "DENY", "COMMENT") || !dialect.IsSqlServer && parts[0].Is("CREATE", "ALTER", "RECREATE", "DROP"))
+        else if (!dialect.IsSqlServer && parts[0].Is("GRANT", "REVOKE", "DENY", "COMMENT", "CREATE", "ALTER", "RECREATE", "DROP"))
             return false;
         for (var i = start; i < parts.Length; i++)
         {
-            if (!parts[i].Is("UPDATE", "DELETE") || i + 1 == parts.Length || parts[i + 1].Is("OR", "STATISTICS") && parts[i].Is("UPDATE") && !IsConflict(i + 1) ||
+            // STATISTICS е име на таблица в другите диалекти. В SQL Server след правата
+            // в същата група до GO може да има и истински UPDATE или DELETE.
+            if (!parts[i].Is("UPDATE", "DELETE") || i + 1 == parts.Length ||
+                parts[i].Is("UPDATE") && (dialect.IsSqlServer && parts[i + 1].Is("STATISTICS") || dialect.IsFirebird && parts[i + 1].Is("OR")) ||
+                dialect.IsSqlServer && i > 0 && parts[i - 1].Is("GRANT", "REVOKE", "DENY") ||
                 i > 0 && (parts[i - 1].Symbol(".") || parts[i - 1].Symbol(",") || parts[i - 1].Is("ON", "FOR", "KEY", "THEN", "DO", "OR", "AFTER", "BEFORE", "OF", "NO")))
                 continue;
             var depth = 0;
@@ -206,9 +209,6 @@ internal static partial class SqlScript
                 return true;
         }
         return false;
-
-        // UPDATE OR IGNORE в SQLite е обикновена промяна, а UPDATE OR INSERT във Firebird е по ключ.
-        bool IsConflict(int index) => dialect.IsSqlite && parts[index].Is("OR");
     }
 
     /// <summary>Създава код, в който „;“ не е край на заявката.</summary>

@@ -18,27 +18,35 @@ internal static class QueryHistory
     private static readonly SemaphoreSlim Writing = new(1);
     private static readonly string PathToHistory = AppFolder.File("history.json");
 
+    // След изчистване или отпадане на стари заявки табът отново пита преди затваряне.
+    // Подменяме целия списък след успешен запис. Четенето от прозореца не чака диска.
+    private static volatile HashSet<string> savedSql = [];
+    public static bool Contains(string sql) => savedSql.Contains(sql);
+
     /// <summary>Най-новите са първи.</summary>
     public static List<HistoryEntry> Read()
     {
         try
         {
-            return Load();
+            return Load(PathToHistory);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             return [];
         }
     }
 
-    private static List<HistoryEntry> Load()
+    internal static List<HistoryEntry> Load(string path)
     {
         try
         {
-            return File.Exists(PathToHistory)
-                ? JsonSerializer.Deserialize<List<HistoryEntry>>(File.ReadAllText(PathToHistory)) ?? [] : [];
+            // Повредената история е грешка при добавяне. Само изричното изчистване може да я замени.
+            var entries = JsonSerializer.Deserialize<List<HistoryEntry>>(File.ReadAllText(path));
+            if (entries is null || entries.Any(entry => entry?.Sql is null || entry.Connection is null || entry.Schema is null))
+                throw new JsonException(Tr("Файлът с историята съдържа невалидни записи."));
+            return entries;
         }
-        catch (JsonException)
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException)
         {
             return [];
         }
@@ -52,7 +60,7 @@ internal static class QueryHistory
         ? Task.FromResult<string?>(Tr($"Текстът е над {TextLimit:N0} знака и не се пази в историята.")) : ChangeAsync(() =>
     {
         // Ако файлът в момента не се чете, записът спира, вместо да изтрие старата история.
-        var entries = Load();
+        var entries = Load(PathToHistory);
         entries.RemoveAll(old => old.Sql == entry.Sql && old.Connection == entry.Connection && old.Schema == entry.Schema);
         entries.Insert(0, entry);
         return Newest(entries);
@@ -71,10 +79,13 @@ internal static class QueryHistory
         await Writing.WaitAsync();
         try
         {
-            Save(change());
+            // Два прозореца от отделни процеси не бива да заменят един и същ стар списък.
+            AppFolder.Create();
+            using var guard = File.Open(PathToHistory + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            Save(PathToHistory, change().ToArray());
             return null;
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             return Tr("Историята не беше записана: ") + error.Message;
         }
@@ -84,15 +95,14 @@ internal static class QueryHistory
         }
     });
 
-    private static void Save(IEnumerable<HistoryEntry> entries)
+    internal static void Save(string path, IReadOnlyList<HistoryEntry> entries)
     {
-        AppFolder.Create();
-        // Програмата може да е пусната два пъти.
-        var temporary = PathToHistory + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllText(temporary, JsonSerializer.Serialize(entries));
-            File.Move(temporary, PathToHistory, overwrite: true);
+            File.Move(temporary, path, overwrite: true);
+            savedSql = entries.Select(entry => entry.Sql).ToHashSet(StringComparer.Ordinal);
         }
         finally
         {

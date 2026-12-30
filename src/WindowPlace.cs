@@ -90,14 +90,24 @@ internal sealed record WindowPlace(int X, int Y, double Width, double Height, bo
     {
         if (!double.IsFinite(saved.Width) || !double.IsFinite(saved.Height) || saved.Width <= 0 || saved.Height <= 0)
             return null;
+        (int X, int Y, double Width, double Height)? best = null;
+        double longest = 0;
         foreach (var (area, scaling) in screens)
         {
-            var visible = Math.Min((long)saved.X + (long)(saved.Width * scaling), area.Right) - Math.Max(saved.X, area.X);
+            if (!double.IsFinite(scaling) || scaling <= 0)
+                continue;
+            var width = Math.Min(saved.Width, area.Width / scaling);
+            var visible = Math.Min(saved.X + width * scaling, area.Right) - Math.Max(saved.X, area.X);
             // Невидимата рамка в Windows е няколко точки извън екрана.
             if (visible < Grip || saved.Y < area.Y - 10 || saved.Y > area.Bottom - 40)
                 continue;
-            return (saved.X, saved.Y, Math.Min(saved.Width, area.Width / scaling), Math.Min(saved.Height, area.Height / scaling));
+            // При два екрана сравняваме видимата част от заглавието в логически единици.
+            if (visible / scaling > longest)
+            {
+                longest = visible / scaling;
+                best = (saved.X, saved.Y, width, Math.Min(saved.Height, area.Height / scaling));
+            }
         }
-        return null;
+        return best;
     }
 }

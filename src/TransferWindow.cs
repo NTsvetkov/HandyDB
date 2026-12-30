@@ -80,8 +80,10 @@ internal abstract class TransferWindow : Window
         return warning ? line.Use(TextBlock.ForegroundProperty, Ui.Warning) : line;
     }
 
-    /// <summary>Пита за файл и записва копието. Връща пътя, ако копието е пълно.</summary>
-    protected async Task<string?> SaveBackupAsync(string schema, IReadOnlyList<string>? names)
+    protected sealed record SavedBackup(string Path, IReadOnlyList<string> Warnings);
+
+    /// <summary>Пита за файл и връща пътя заедно с предупрежденията от самото копиране.</summary>
+    protected async Task<SavedBackup?> SaveBackupAsync(string schema, IReadOnlyList<string>? names)
     {
         var place = Browser.SingleDatabase ? Path.GetFileNameWithoutExtension(Browser.Title(schema)) : schema;
         var what = names switch { null => place, [var only] => $"{place}.{only}", _ => Tr($"{place} {names.Count} таблици") };
@@ -96,12 +98,14 @@ internal abstract class TransferWindow : Window
         BackupResult? result = null;
         if (!await RunAsync(important: true, async (progress, token) => result = await Browser.BackupAsync(schema, names, path, progress, token)))
             return null;
+        var shown = Body.Children.OfType<TextBlock>().Select(line => line.Text).ToHashSet();
         foreach (var warning in result!.Warnings)
-            Body.Children.Add(Line(warning, warning: true));
+            if (shown.Add(warning))
+                Body.Children.Add(Line(warning, warning: true));
         Say(Tr($"Готово: таблици {result.Tables:N0}, редове {result.Rows:N0}, изгледи {result.Views:N0}, тригери {result.Triggers:N0}") +
             (Browser is SqliteBrowser ? "" : Tr($", процедури и функции {result.Routines:N0}")) + Tr($". {MySqlBrowser.Size(new FileInfo(path).Length)} в {path}") +
-            (result.Warnings.Count > 0 ? Tr("\nВиж предупрежденията по-горе.") : ""));
-        return path;
+            (result.Warnings.Count > 0 ? Tr("\nВиж предупрежденията по-горе.") : ""), result.Warnings.Count > 0);
+        return new SavedBackup(path, result.Warnings);
     }
 
     /// <summary>Изпълнява работата. Ако тя би нарушила връзки между таблиците, показва кои са и продължава само след потвърждение.</summary>

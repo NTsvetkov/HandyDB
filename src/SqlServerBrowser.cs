@@ -283,10 +283,9 @@ internal sealed partial class SqlServerBrowser : SqlBrowser
             }
             else if (IsNumeric(column.Type))
             {
-                if (!NumberText.TryParse(filter.Value, out var number))
+                // Число с над 28 цифри не се побира точно в decimal на .NET, затова се подава отделно.
+                value = (column.Type is "decimal" or "numeric" ? Exact(filter.Value) : null) ?? (object?)(NumberText.TryParse(filter.Value, out var number) ? number : null) ??
                     throw new FormatException(Tr($"Въведи валидна числова стойност за филтъра. Десетичният знак е „{NumberText.Separator}“."));
-                // Число с над 28 цифри се закръгля в decimal на .NET, затова се подава точно.
-                value = column.Type is "decimal" or "numeric" ? Exact(filter.Value) ?? number : number;
             }
             // Текстът се чете от сървъра като типа на колоната: дата, uuid, време.
             else if (!HasOrder(column) || IsBinary(column.Type) || column.Type == "sql_variant")

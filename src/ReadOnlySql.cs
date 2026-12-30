@@ -117,8 +117,10 @@ internal static class ReadOnlySql
     // Скриптовете за SQL Server разделят частите си с GO на отделен ред. След него може да има коментар.
     private static bool IsGo(string sql, SqlToken token)
     {
-        if (token.Length != 2 || token.Kind != SqlTokenKind.Word || !sql.AsSpan(token.Start, 2).Equals("GO", StringComparison.OrdinalIgnoreCase) ||
-            sql.AsSpan(sql.LastIndexOf('\n', token.Start) + 1).TrimStart(" \t").StartsWith("GO", StringComparison.OrdinalIgnoreCase) == false)
+        if (token.Length != 2 || token.Kind != SqlTokenKind.Word || !sql.AsSpan(token.Start, 2).Equals("GO", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var before = sql.AsSpan(0, token.Start).TrimEnd(" \t");
+        if (!before.IsEmpty && before[^1] is not ('\r' or '\n'))
             return false;
         var after = sql.AsSpan(token.End).TrimStart(" \t");
         if (after is [>= '0' and <= '9', ..])

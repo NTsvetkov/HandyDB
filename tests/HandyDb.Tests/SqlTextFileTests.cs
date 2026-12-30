@@ -5,6 +5,33 @@ namespace HandyDb.Tests;
 public class SqlTextFileTests
 {
     [Fact]
+    public void First_save_creates_a_new_file_and_preserves_a_link_on_overwrite()
+    {
+        var folder = Directory.CreateTempSubdirectory("handy-new-sql-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "нова.sql");
+            var file = SqlTextFile.Write(path, "SELECT 1;", null);
+            Assert.False(file.ChangedOnDisk);
+            Assert.Equal(file.Text, File.ReadAllText(path));
+            Assert.Single(folder.GetFiles());
+
+            if (!OperatingSystem.IsWindows())
+            {
+                var link = Path.Combine(folder.FullName, "link.sql");
+                File.CreateSymbolicLink(link, file.Name);
+                SqlTextFile.Write(link, "SELECT 2;", file, checkVersion: true, file.Print);
+                Assert.NotNull(new FileInfo(link).LinkTarget);
+                Assert.Equal("SELECT 2;", File.ReadAllText(path));
+            }
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
+    [Fact]
     public void Keeps_the_encoding()
     {
         var folder = Directory.CreateTempSubdirectory("handy-sql-").FullName;

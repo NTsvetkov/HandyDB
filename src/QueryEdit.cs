@@ -102,6 +102,9 @@ internal sealed class QueryEdit
     private static async Task<string?[][]> ReadAsync(SqlTable table, SqlColumn[] columns, int[] keys, string?[][] wanted)
     {
         var numeric = keys.Select(key => table.Browser.Describe(columns[key]).Numeric).ToArray();
+        // Повторен ключ значи, че заявката връща един ред няколко пъти.
+        if (wanted.Select(Key).Distinct().Count() != wanted.Length)
+            throw new InvalidOperationException(Tr("Един и същ ред излиза няколко пъти в резултата, затова той е само за преглед."));
         Dictionary<string, string?[]> found = [];
         foreach (var part in wanted.Chunk(Math.Max(1, Batch / keys.Length)))
         {
@@ -111,16 +114,33 @@ internal sealed class QueryEdit
             // Два ключа може да се изписват еднакво, например 7 и '7' в колона без тип при SQLite.
             if (page.HasNext || page.Rows.Any(row => !found.TryAdd(Key(keys.Select(key => row[key])), row)))
                 throw new InvalidOperationException(Tr("Няколко реда в таблицата имат ключ, който се изписва еднакво, затова резултатът е само за преглед."));
+            if (page.Rows.Length != part.Length)
+                throw Changed();
         }
-        // Повторен ключ значи, че заявката връща един ред няколко пъти.
-        if (wanted.Select(Key).Distinct().Count() != wanted.Length)
-            throw new InvalidOperationException(Tr("Един и същ ред излиза няколко пъти в резултата, затова той е само за преглед."));
-        return [.. wanted.Select(row => found.GetValueOrDefault(Key(row)) ?? throw Changed())];
+        return [.. wanted.Select(Resolve)];
 
-        // Firebird изписва 1.50 в таблицата, а в заявката 1.5. По-дългите числа не се събират точно в decimal.
-        string Key(IEnumerable<string?> values) => string.Join('\0', values.Select((value, index) => numeric[index] && value is { Length: <= 28 } &&
-            decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number)
-                ? number.ToString("0.############################", CultureInfo.InvariantCulture) : value));
+        string?[] Resolve(string?[] row)
+        {
+            var current = found.GetValueOrDefault(Key(row)) ?? throw Changed();
+            // Между заявката и отключването за редакция числото 7 може да е заменено с текста '7'.
+            if (table.Browser.Dialect.IsSqlite)
+                for (var i = 0; i < keys.Length; i++)
+                    if (!Equals(SqliteRowWriter.KeyValue(row[i]!), SqliteRowWriter.KeyValue(current[keys[i]]!)))
+                        throw Changed();
+            return current;
+        }
+
+        // Дължината отделя частите на ключа дори когато съдържат нулев знак.
+        string Key(IEnumerable<string?> values) => string.Concat(values.Select((value, index) =>
+        {
+            if (value is null)
+                throw Changed();
+            // Firebird изписва 1.50 в таблицата, а в заявката 1.5. По-дългите числа не се събират точно в decimal.
+            if (!table.Browser.Dialect.IsSqlite && numeric[index] && value.Length <= 28 && decimal.TryParse(value, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                    CultureInfo.InvariantCulture, out var number))
+                value = number.ToString("0.############################", CultureInfo.InvariantCulture);
+            return $"{value.Length}:{value}";
+        }));
         static InvalidOperationException Changed() => new(Tr("Някой от редовете вече не се намира в таблицата по ключа си. Изпълни заявката отново."));
     }
 

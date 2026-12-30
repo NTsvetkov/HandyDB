@@ -87,6 +87,76 @@ public sealed class SqliteFileTests : IDisposable
         return (table, columns, (await browser.PageAsync(table, columns, null, false, 1000, 0, null, fullValues: true)).Rows);
     }
 
+    private async Task<QueryEdit> EditResultAsync(string sql) =>
+        await QueryEdit.OpenAsync(browser, "main", sql, await browser.QueryAsync("main", sql, default), browser.TablesAsync);
+
+    [Fact]
+    public async Task A_shortened_key_cannot_select_another_row_with_a_literal_ellipsis()
+    {
+        var prefix = new string('x', 400);
+        Run($"CREATE TABLE labels (id TEXT PRIMARY KEY, label TEXT); INSERT INTO labels VALUES ('{prefix}long', 'a'), ('{prefix}…', 'b')");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => EditResultAsync("SELECT * FROM labels WHERE label = 'a'"));
+        // Само ключът трябва да е цял. Дългият текст в друга колона се дочита от таблицата.
+        Run($"INSERT INTO labels VALUES ('{prefix}', '{prefix}long')");
+        var edit = await EditResultAsync("SELECT * FROM labels WHERE length(id) = 400");
+        Assert.Equal(prefix + "long", Assert.Single(edit.Rows)[1]);
+    }
+
+    [Fact]
+    public async Task Sqlite_keys_keep_their_storage_class_in_query_and_table_edits()
+    {
+        Run("CREATE TABLE kinds (id PRIMARY KEY, label TEXT); INSERT INTO kinds VALUES (7, 'number'), (1.5, 'real'), ('1.5', 'fraction')");
+        const string sql = "SELECT * FROM kinds WHERE label = 'number'";
+        var before = await browser.QueryAsync("main", sql, default);
+        Run("DELETE FROM kinds WHERE id = 7; INSERT INTO kinds VALUES ('7', 'number')");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => QueryEdit.OpenAsync(browser, "main", sql, before, browser.TablesAsync));
+
+        var edit = await EditResultAsync(sql);
+        var row = new DemoRow(Assert.Single(edit.Rows));
+        row.Set(1, "changed");
+        // След отключването се появява и числото. Трябва да се запише само текстовият ключ.
+        Run("INSERT INTO kinds VALUES (7, 'number')");
+        await edit.SaveAsync([row], async whole =>
+        {
+            await browser.SaveRowsAsync(edit.Table, edit.Columns, whole);
+            return true;
+        });
+        Assert.Equal("changed", Run("SELECT label FROM kinds WHERE id = '7'"));
+        Assert.Equal("number", Run("SELECT label FROM kinds WHERE id = 7"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => EditResultAsync("SELECT * FROM kinds"));
+
+        var (table, columns, rows) = await OpenAsync("kinds");
+        var gone = new DemoRow(rows.Single(values => values[1] == "real"));
+        Run("DELETE FROM kinds WHERE id = 1.5; UPDATE kinds SET label = 'real' WHERE id = '1.5'");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => browser.DeleteRowsAsync(table, columns, [gone]));
+        Assert.Equal("real", Run("SELECT label FROM kinds WHERE id = '1.5'"));
+    }
+
+    [Fact]
+    public async Task Sqlite_refuses_missing_and_binary_key_parts()
+    {
+        Run("CREATE TABLE kinds (id PRIMARY KEY, label TEXT); INSERT INTO kinds VALUES (NULL, 'missing'), (x'AB', 'blob')");
+        var (table, columns, rows) = await OpenAsync("kinds");
+        foreach (var values in rows)
+            await Assert.ThrowsAsync<InvalidOperationException>(() => browser.DeleteRowsAsync(table, columns, [new DemoRow(values)]));
+        Assert.Equal(2L, Run("SELECT count(*) FROM kinds"));
+
+        Run("CREATE TABLE invalid_default (id TEXT PRIMARY KEY DEFAULT NULL, label TEXT)");
+        (table, columns, _) = await OpenAsync("invalid_default");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => browser.SaveRowsAsync(table, columns, [new DemoRow(new string?[2], isNew: true)]));
+        Assert.Equal(0L, Run("SELECT count(*) FROM invalid_default"));
+
+        Run("CREATE TABLE descending_key (id INTEGER PRIMARY KEY DESC, label TEXT)");
+        (table, columns, _) = await OpenAsync("descending_key");
+        Assert.False(browser.Describe(columns[0]).Generated);
+        var added = new DemoRow(new string?[2], isNew: true);
+        added.Set(1, "new");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => browser.SaveRowsAsync(table, columns, [added]));
+        added.Set(0, "9");
+        await browser.SaveRowsAsync(table, columns, [added]);
+        Assert.Equal(9L, Run("SELECT id FROM descending_key"));
+    }
+
     [Fact]
     public async Task Reads_tables_values_filters_and_queries()
     {
@@ -435,6 +505,62 @@ public sealed class SqliteFileTests : IDisposable
             COMMIT;
             """.Replace("\\\\", "\\"));
         Assert.Equal("dumped 9,stations 3", Run("SELECT group_concat(name || ' ' || seq) FROM (SELECT * FROM sqlite_sequence ORDER BY name)"));
+    }
+
+    [Fact]
+    public async Task Restore_does_not_clear_an_existing_table_after_create_if_not_exists()
+    {
+        var sql = Path.Combine(folder, "existing.sql");
+        File.WriteAllText(sql, "CREATE TABLE IF NOT EXISTS notes (title); DELETE FROM NOTES;");
+        var file = browser.Scan(sql, NoProgress, default);
+        var plan = await browser.PlanRestoreAsync(file, "main", default);
+        Assert.Contains("notes", plan.Problem);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => browser.RestoreAsync(file, plan, NoProgress, default));
+        Assert.Equal(3L, Run("SELECT count(*) FROM notes"));
+
+        // Съвпадение по начало на името с виртуална таблица не прави обикновената таблица нейна служебна.
+        Run("CREATE TABLE docs_notes (id); INSERT INTO docs_notes VALUES (1)");
+        File.WriteAllText(sql, "DROP TABLE IF EXISTS docs; CREATE VIRTUAL TABLE docs USING fts5(title); CREATE TABLE IF NOT EXISTS docs_notes (id); DELETE FROM docs_notes;");
+        file = browser.Scan(sql, NoProgress, default);
+        Assert.Contains("docs_notes", (await browser.PlanRestoreAsync(file, "main", default)).Problem);
+    }
+
+    [Fact]
+    public async Task Descending_inline_integer_primary_key_keeps_its_separate_rowid()
+    {
+        Run("CREATE TABLE descending (id INTEGER PRIMARY KEY DESC); INSERT INTO descending (rowid, id) VALUES (19, NULL), (12, 111)");
+        string[] names = ["descending"];
+        var other = Path.Combine(folder, "other.db");
+        Run("PRAGMA user_version = 1", other);
+        var target = new SqliteBrowser("Друга", other, allowWrites: true);
+        var copy = await target.PlanCopyAsync(browser, "main", names, "main", default);
+        await target.CopyAsync(browser, names, copy, true, NoProgress, default);
+        const string values = "SELECT group_concat(rowid || ':' || quote(id)) FROM (SELECT rowid, id FROM descending ORDER BY rowid)";
+        Assert.Equal("12:111,19:NULL", Run(values, other));
+
+        var sql = Path.Combine(folder, "descending.sql");
+        await browser.BackupAsync("main", names, sql, NoProgress, default);
+        var file = target.Scan(sql, NoProgress, default);
+        var restore = await target.PlanRestoreAsync(file, "main", default);
+        await target.RestoreAsync(file, restore, NoProgress, default);
+        Assert.Equal("12:111,19:NULL", Run(values, other));
+    }
+
+    [Fact]
+    public async Task Copy_requires_a_fresh_preview_if_another_trigger_would_be_lost()
+    {
+        var other = Path.Combine(folder, "target.db");
+        Run("CREATE TABLE notes (old); INSERT INTO notes VALUES (42)", other);
+        var target = new SqliteBrowser("Друга", other, allowWrites: true);
+        var plan = await target.PlanCopyAsync(browser, "main", ["notes"], "main", default);
+        Assert.Empty(plan.Lost);
+        Run("CREATE TRIGGER later AFTER DELETE ON notes BEGIN SELECT 1; END", other);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => target.CopyAsync(browser, plan.Names, plan, true, NoProgress, default));
+        Assert.Equal(42L, Run("SELECT old FROM notes", other));
+        plan = await target.PlanCopyAsync(browser, "main", ["notes"], "main", default);
+        Assert.Equal(["later (notes)"], plan.Lost);
+        await target.CopyAsync(browser, plan.Names, plan, true, NoProgress, default);
+        Assert.Equal(3L, Run("SELECT count(*) FROM notes", other));
     }
 
     [Fact]

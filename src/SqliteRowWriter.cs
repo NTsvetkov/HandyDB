@@ -63,34 +63,39 @@ internal static partial class SqliteRowWriter
             var (column, field) = (columns[i], Name(columns[i]));
             if (row.Values[i] is not { } original)
             {
+                if (column.Primary)
+                    throw MissingKey();
                 conditions.Add($"{field} IS NULL");
                 continue;
             }
-            var affinity = SqliteBrowser.AffinityOf(column.Type);
-            var number = affinity == Affinity.Text ? null : StoredNumber(original);
-            // Иначе колона с COLLATE NOCASE би приела и текст с други букви.
-            var text = $"@old{i} COLLATE BINARY";
-            parameters.Add($"@old{i}", original);
+            var parameter = $"@old{i}";
+            var value = column.Primary ? KeyValue(original) : StoredValue(original);
+            parameters.Add(parameter, value);
             if (IsBinary(original))
-                conditions.Add($"CASE typeof({field}) WHEN 'blob' THEN '[' || length({field}) || ' bytes]' ELSE CAST({field} AS TEXT) END = {text}");
-            else if (affinity == Affinity.None)
-            {
-                // Тук 1.5 може да е и число, и текст.
-                if (number is double)
-                    parameters.Add($"@old{i + columns.Length}", number);
-                conditions.Add(number is double ? $"(typeof({field}) = 'real' AND {field} = @old{i + columns.Length} OR CAST({field} AS TEXT) = {text})"
-                    : $"CAST({field} AS TEXT) = {text}");
-            }
-            else if (number is not null)
-            {
-                parameters[$"@old{i}"] = number;
-                conditions.Add($"{field} = @old{i}");
-            }
+                conditions.Add($"CASE typeof({field}) WHEN 'blob' THEN '[' || length({field}) || ' bytes]' ELSE CAST({field} AS TEXT) END = {parameter} COLLATE BINARY");
             else
-                conditions.Add($"{field} = {text}");
+                conditions.Add(Matches(field, parameter, value));
         }
         return string.Join("\n  AND ", conditions);
     }
+
+    // В обикновена таблица SQLite допуска няколко еднакви ключа с NULL. Размерът на двоична стойност също не е ключ.
+    public static InvalidOperationException MissingKey() => new(Tr("Ключ с NULL или с двоична стойност не може да посочи еднозначно реда."));
+
+    public static object KeyValue(string text) => IsBinary(text) ? throw MissingKey() : StoredValue(text);
+
+    private static object StoredValue(string text) => ReadAsText.TryGetValue(text, out _) ? text : text switch
+    {
+        "Inf" => double.PositiveInfinity,
+        "-Inf" => double.NegativeInfinity,
+        _ => StoredNumber(text) ?? text
+    };
+
+    private static string StorageType(object value) => value switch { long => "integer", double => "real", _ => "text" };
+
+    // При запис и изтриване NOCASE не бива да скрива чужда промяна.
+    private static string Matches(string field, string parameter, object value) =>
+        $"typeof({field}) = '{StorageType(value)}' AND {field} = {parameter} COLLATE BINARY";
 
     private static object? Value(SqlColumn column, string? value) => value is null ? null
         : SqliteBrowser.IsNumeric(column.Type) ? Number(value) ??
@@ -104,7 +109,7 @@ internal static partial class SqliteRowWriter
     /// <summary>Стойността е текст в базата и така се и копира, въпреки че на екрана не се различава от число.</summary>
     public static void RememberText(string value)
     {
-        if (StoredNumber(value) is not null)
+        if (value is "Inf" or "-Inf" || StoredNumber(value) is not null)
             ReadAsText.AddOrUpdate(value, ReadAsText);
     }
 

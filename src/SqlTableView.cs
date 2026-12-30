@@ -60,7 +60,8 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
     private bool approximate;
     private CancellationTokenSource? counting;
     private bool loaded;
-    private bool busy;
+    private TaskCompletionSource? loading;
+    private bool Busy => loading is not null;
 
     public bool CanClose() => editor?.CanClose() ?? true;
     public async Task<bool> CloseAsync()
@@ -72,7 +73,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
     }
     public void StopCounting() => counting?.Cancel();
     public TableEditor? Editor => editor;
-    public Task SaveAsync() => busy || editor is null ? Task.CompletedTask : editor.SaveAsync();
+    public Task SaveAsync() => Busy || editor is null ? Task.CompletedTask : editor.SaveAsync();
 
     /// <summary>Отваря филтъра с курсор в първата стойност.</summary>
     public void Find()
@@ -85,7 +86,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
     }
     public void FocusGrid()
     {
-        if (busy || editor is null)
+        if (Busy || editor is null)
             late.Request();
         else
             editor.FocusGrid();
@@ -94,7 +95,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
     /// <summary>Чете страницата наново. При незаписани промени първо пита.</summary>
     public async Task ReloadAsync()
     {
-        if (busy || editor is not null && !await editor.CloseAsync())
+        if (Busy || editor is not null && !await editor.CloseAsync())
             return;
         if (await LoadPageAsync(offset, size, sort, descending, activeFilter, keepPlace: true))
             _ = CountAsync();
@@ -160,7 +161,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
         reload.Click += async (_, _) => await ReloadAsync();
         sizes.SelectionChanged += async (_, _) =>
         {
-            if (!busy && sizes.SelectedItem is int selected && selected != size)
+            if (!Busy && sizes.SelectedItem is int selected && selected != size)
                 await LoadAsync(0, selected, sort, descending);
         };
 
@@ -178,7 +179,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
 
         AttachedToVisualTree += async (_, _) =>
         {
-            if (!loaded && !busy)
+            if (!loaded && !Busy)
                 await LoadAsync(0, size, sort, descending);
         };
         UpdateControls();
@@ -199,7 +200,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
 
     private async Task UnlockAsync()
     {
-        if (busy || access is not { WithoutRollback: true } ||
+        if (Busy || access is not { WithoutRollback: true } ||
             !await ConfirmAsync(Tr("Запис без отмяна"),
                 Tr($"Таблицата {table.Name} е {access.Label}. При нея сървърът не може да отмени вече записаното: ако записваш или " +
                 $"изтриваш няколко реда и възникне грешка, готовите дотогава остават. Handy DB ще покаже колко са.\n\n" +
@@ -211,33 +212,35 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
     }
 
     /// <summary>Проверява наново дали таблицата може да се редактира, след като типът ѝ е сменен.</summary>
-    public async Task RefreshAccessAsync()
+    public Task RefreshAccessAsync() => RefreshAsync();
+
+    /// <summary>След като записът за връзката е разрешен или забранен. Незаписаните промени вече са решени.</summary>
+    public Task WritesSwitchedAsync() => RefreshAsync(loadedOnly: true);
+
+    /// <summary>Зарежда таблицата отначало, след като колоните ѝ са променени.</summary>
+    public Task RefreshColumnsAsync() => RefreshAsync(resetColumns: true);
+
+    private async Task RefreshAsync(bool resetColumns = false, bool loadedOnly = false)
     {
+        // Започнатото четене още ползва колоните и бутоните на стария редактор.
+        // Изчакваме и при застъпване на няколко обновявания след промяна на структурата.
+        while (loading is { } page)
+            await page.Task;
+        if (loadedOnly && !loaded || !CanClose())
+            return;
+        if (resetColumns)
+        {
+            columns = [];
+            conditions.Clear();
+            conditionRows.Children.Clear();
+            activeFilter = null;
+            sort = null;
+            descending = false;
+        }
         unlocked = editable = false;
         access = null;
         await ReopenAsync();
         _ = CountAsync();
-    }
-
-    /// <summary>След като записът за връзката е разрешен или забранен. Незаписаните промени вече са решени.</summary>
-    public async Task WritesSwitchedAsync()
-    {
-        while (busy)
-            await Task.Delay(50);
-        if (loaded)
-            await RefreshAccessAsync();
-    }
-
-    /// <summary>Зарежда таблицата отначало, след като колоните ѝ са променени.</summary>
-    public Task RefreshColumnsAsync()
-    {
-        columns = [];
-        conditions.Clear();
-        conditionRows.Children.Clear();
-        activeFilter = null;
-        sort = null;
-        descending = false;
-        return RefreshAccessAsync();
     }
 
     /// <summary>След запис от SQL таб. При същите колони филтърът, подредбата и страницата остават.</summary>
@@ -386,7 +389,7 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
 
     private async Task<bool> MovePageAsync(int direction)
     {
-        if (busy || (direction < 0 ? offset == 0 : !hasNext))
+        if (Busy || (direction < 0 ? offset == 0 : !hasNext))
             return false;
         var moved = await LoadAsync(Math.Max(0, offset + direction * size), size, sort, descending);
         FocusGrid();
@@ -399,14 +402,16 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
     private async Task<bool> LoadPageAsync(long requestedOffset, int requestedSize, int? requestedSort,
         bool requestedDescending, SqlFilterGroup? requestedFilter, bool keepPlace = false)
     {
-        if (busy || !(editor is { Collecting: true } ? await editor.CloseAsync() : CanClose()))
+        if (Busy)
+            return false;
+        if (!(editor is { Collecting: true } ? await editor.CloseAsync() : CanClose()) || Busy)
         {
-            if (!busy)
+            if (!Busy)
                 sizes.SelectedItem = size;
             return false;
         }
 
-        busy = true;
+        var request = loading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // Таблицата е изключена, докато зарежда, и губи фокуса.
         var focused = editor?.HasFocus == true;
         UpdateControls();
@@ -510,7 +515,8 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
         finally
         {
             sizes.SelectedItem = size;
-            busy = false;
+            loading = null;
+            request.SetResult();
             UpdateControls();
             if (late.Take())
             {
@@ -585,13 +591,16 @@ internal sealed class SqlTableView : UserControl, ISaves, ISearches
 
     private void UpdateControls()
     {
-        previous.IsEnabled = !busy && offset > 0;
-        next.IsEnabled = !busy && hasNext;
-        reload.IsEnabled = !busy;
-        sizes.IsEnabled = !busy;
+        // Бутоните за запис и изтриване са преместени извън редактора. Старите редове
+        // не бива да се променят, докато се чете страницата, която ще ги замени.
+        tools.IsEnabled = !Busy;
+        previous.IsEnabled = !Busy && offset > 0;
+        next.IsEnabled = !Busy && hasNext;
+        reload.IsEnabled = !Busy;
+        sizes.IsEnabled = !Busy;
         if (editor is not null)
-            editor.IsEnabled = !busy;
-        filterBar.IsEnabled = !busy && columns.Length > 0;
+            editor.IsEnabled = !Busy;
+        filterBar.IsEnabled = !Busy && columns.Length > 0;
         addFilter.IsEnabled = conditions.Count < MaxConditions;
         applyFilter.IsEnabled = conditions.Count > 0 || activeFilter is not null;
         clearFilter.IsEnabled = conditions.Count > 0 || activeFilter is not null;

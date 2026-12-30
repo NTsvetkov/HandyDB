@@ -71,11 +71,12 @@ internal abstract partial class SqlBrowser
         {
             for (; at < steps.Count; at++)
             {
-                token.ThrowIfCancellationRequested();
-                var step = steps[at];
+                // Прекъсване между две заявки не бива да припише стария резултат на следващата.
                 clock.Restart();
                 results = [];
                 started = false;
+                token.ThrowIfCancellationRequested();
+                var step = steps[at];
                 if (step.Alone && open)
                 {
                     confirming = true;
@@ -143,7 +144,7 @@ internal abstract partial class SqlBrowser
                 summary.Add(kept == 1 ? Tr($"Заявка {before + 1} е записана и остава.") : Tr($"Заявки {before + 1}–{before + kept} са записани и остават."));
             if (lost)
             {
-                var (from, to) = (before + kept + 1, before + Math.Min(at + 1, steps.Count));
+                var (from, to) = (before + kept + 1, before + Math.Min(at + (started ? 1 : 0), steps.Count));
                 summary.Add(Tr("Връзката прекъсна и не се знае какво е останало."));
                 summary.Add(from == to ? Tr($"Провери в таблиците какво е направила заявка {from}.") : Tr($"Провери в таблиците какво са направили заявки {from}–{to}."));
             }
