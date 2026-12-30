@@ -47,7 +47,7 @@ you also accept [its terms](THIRD-PARTY-NOTICES.txt). The Debian package does no
 **Debian 12 and 13 (amd64, with a graphical desktop).** Download the `.deb` file and, in a terminal in its folder, run this with the exact file name:
 
 ```bash
-sudo apt install ./handy-db_1.2.0_amd64.deb
+sudo apt install ./handy-db_1.3.0_amd64.deb
 ```
 
 The program is in the menu as **Handy DB**, or `handy-db` in a terminal. To remove it, run `sudo apt remove handy-db`.
