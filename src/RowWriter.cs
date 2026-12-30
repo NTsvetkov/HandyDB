@@ -1,9 +1,9 @@
 using System.Globalization;
-using System.Text.RegularExpressions;
+using System.Text;
 
 namespace HandyDb;
 
-internal sealed partial record SqlStatement(string Text, IReadOnlyDictionary<string, object?> Parameters)
+internal sealed record SqlStatement(string Text, IReadOnlyDictionary<string, object?> Parameters)
 {
     /// <summary>В MySQL обратната черта в низ е специален знак, а в PostgreSQL е обикновен.</summary>
     public bool BackslashEscapes { get; init; } = true;
@@ -13,20 +13,37 @@ internal sealed partial record SqlStatement(string Text, IReadOnlyDictionary<str
 
     // Само за показване и копиране. Изпълнява се параметризираният текст.
     /// <param name="anyMode">Обратната черта се изписва така, че да значи същото и при NO_BACKSLASH_ESCAPES, както е в SQL таба.</param>
-    public string Render(bool anyMode = false) => ParameterName().Replace(Text, match =>
-        Parameters.TryGetValue(match.Value, out var value) ? Literal(value, anyMode) : match.Value) + ";";
+    public string Render(bool anyMode = false)
+    {
+        if (Parameters.Count == 0)
+            return Text + ";";
+
+        // @old1 може да е част от име в кавички, а при Firebird и от вече изписан текст.
+        // Генерираните заявки ползват удвоени кавички, в SQL Server имената са в квадратни скоби.
+        var rendered = new StringBuilder();
+        var start = 0;
+        foreach (var token in SqlText.Tokenize(Text, out _, UnicodePrefix ? SqlDialect.SqlServer : SqlDialect.MySql))
+        {
+            if (token.Kind != SqlTokenKind.Word || Text[token.Start] != '@' ||
+                !Parameters.TryGetValue(Text[token.Start..token.End], out var value))
+                continue;
+            rendered.Append(Text, start, token.Start - start).Append(Literal(value, anyMode));
+            start = token.End;
+        }
+        return rendered.Append(Text, start, Text.Length - start).Append(';').ToString();
+    }
 
     private string Literal(object? value, bool anyMode) => value switch
     {
         null => "NULL",
+        // SQLite връща и безкрайни числа. В заявката се изписват като при копие на файла.
+        double.PositiveInfinity => "1e999",
+        double.NegativeInfinity => "-1e999",
         string text when anyMode && BackslashEscapes && text.Contains('\\') =>
             $"CONCAT({string.Join(", CHAR(92 USING utf8mb4), ", text.Split('\\').Select(part => $"'{part.Replace("'", "''")}'"))})",
         string text => (UnicodePrefix ? "N'" : "'") + (BackslashEscapes ? text.Replace("\\", "\\\\") : text).Replace("'", "''") + "'",
         _ => Convert.ToString(value, CultureInfo.InvariantCulture)!
     };
-
-    [GeneratedRegex(@"@(new|old)\d+\b")]
-    private static partial Regex ParameterName();
 }
 
 internal static class RowWriter

@@ -48,6 +48,17 @@ public sealed class NumberTextTests : IDisposable
     }
 
     [Fact]
+    public void An_inexact_decimal_is_not_rounded_or_converted_to_zero()
+    {
+        const string tiny = "0.00000000000000000000000000001";
+        Assert.False(NumberText.TryParse(tiny, out _));
+        Assert.False(NumberText.TryParse("1234567890123456789012345678.91", out _));
+        Assert.Throws<FormatException>(() => RowWriter.Value(new SqlColumn("amount", "decimal", false), tiny));
+        Assert.True(NumberText.TryParse(" 1.230000000000000000000000000000 ", out var exact));
+        Assert.Equal(1.23m, exact);
+    }
+
+    [Fact]
     public void Explicit_choice_overrides_the_system()
     {
         CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("bg-BG");

@@ -87,6 +87,76 @@ public sealed class SqliteFileTests : IDisposable
         return (table, columns, (await browser.PageAsync(table, columns, null, false, 1000, 0, null, fullValues: true)).Rows);
     }
 
+    private async Task<QueryEdit> EditResultAsync(string sql) =>
+        await QueryEdit.OpenAsync(browser, "main", sql, await browser.QueryAsync("main", sql, default), browser.TablesAsync);
+
+    [Fact]
+    public async Task A_shortened_key_cannot_select_another_row_with_a_literal_ellipsis()
+    {
+        var prefix = new string('x', 400);
+        Run($"CREATE TABLE labels (id TEXT PRIMARY KEY, label TEXT); INSERT INTO labels VALUES ('{prefix}long', 'a'), ('{prefix}…', 'b')");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => EditResultAsync("SELECT * FROM labels WHERE label = 'a'"));
+        // Само ключът трябва да е цял. Дългият текст в друга колона се дочита от таблицата.
+        Run($"INSERT INTO labels VALUES ('{prefix}', '{prefix}long')");
+        var edit = await EditResultAsync("SELECT * FROM labels WHERE length(id) = 400");
+        Assert.Equal(prefix + "long", Assert.Single(edit.Rows)[1]);
+    }
+
+    [Fact]
+    public async Task Sqlite_keys_keep_their_storage_class_in_query_and_table_edits()
+    {
+        Run("CREATE TABLE kinds (id PRIMARY KEY, label TEXT); INSERT INTO kinds VALUES (7, 'number'), (1.5, 'real'), ('1.5', 'fraction')");
+        const string sql = "SELECT * FROM kinds WHERE label = 'number'";
+        var before = await browser.QueryAsync("main", sql, default);
+        Run("DELETE FROM kinds WHERE id = 7; INSERT INTO kinds VALUES ('7', 'number')");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => QueryEdit.OpenAsync(browser, "main", sql, before, browser.TablesAsync));
+
+        var edit = await EditResultAsync(sql);
+        var row = new DemoRow(Assert.Single(edit.Rows));
+        row.Set(1, "changed");
+        // След отключването се появява и числото. Трябва да се запише само текстовият ключ.
+        Run("INSERT INTO kinds VALUES (7, 'number')");
+        await edit.SaveAsync([row], async whole =>
+        {
+            await browser.SaveRowsAsync(edit.Table, edit.Columns, whole);
+            return true;
+        });
+        Assert.Equal("changed", Run("SELECT label FROM kinds WHERE id = '7'"));
+        Assert.Equal("number", Run("SELECT label FROM kinds WHERE id = 7"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => EditResultAsync("SELECT * FROM kinds"));
+
+        var (table, columns, rows) = await OpenAsync("kinds");
+        var gone = new DemoRow(rows.Single(values => values[1] == "real"));
+        Run("DELETE FROM kinds WHERE id = 1.5; UPDATE kinds SET label = 'real' WHERE id = '1.5'");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => browser.DeleteRowsAsync(table, columns, [gone]));
+        Assert.Equal("real", Run("SELECT label FROM kinds WHERE id = '1.5'"));
+    }
+
+    [Fact]
+    public async Task Sqlite_refuses_missing_and_binary_key_parts()
+    {
+        Run("CREATE TABLE kinds (id PRIMARY KEY, label TEXT); INSERT INTO kinds VALUES (NULL, 'missing'), (x'AB', 'blob')");
+        var (table, columns, rows) = await OpenAsync("kinds");
+        foreach (var values in rows)
+            await Assert.ThrowsAsync<InvalidOperationException>(() => browser.DeleteRowsAsync(table, columns, [new DemoRow(values)]));
+        Assert.Equal(2L, Run("SELECT count(*) FROM kinds"));
+
+        Run("CREATE TABLE invalid_default (id TEXT PRIMARY KEY DEFAULT NULL, label TEXT)");
+        (table, columns, _) = await OpenAsync("invalid_default");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => browser.SaveRowsAsync(table, columns, [new DemoRow(new string?[2], isNew: true)]));
+        Assert.Equal(0L, Run("SELECT count(*) FROM invalid_default"));
+
+        Run("CREATE TABLE descending_key (id INTEGER PRIMARY KEY DESC, label TEXT)");
+        (table, columns, _) = await OpenAsync("descending_key");
+        Assert.False(browser.Describe(columns[0]).Generated);
+        var added = new DemoRow(new string?[2], isNew: true);
+        added.Set(1, "new");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => browser.SaveRowsAsync(table, columns, [added]));
+        added.Set(0, "9");
+        await browser.SaveRowsAsync(table, columns, [added]);
+        Assert.Equal(9L, Run("SELECT id FROM descending_key"));
+    }
+
     [Fact]
     public async Task Reads_tables_values_filters_and_queries()
     {

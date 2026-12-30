@@ -361,8 +361,10 @@ internal sealed partial class PostgresBrowser : SqlBrowser
         if (!AllowWrites)
             return new(Tr("записът е изключен"), Tr("Записът не е разрешен за тази връзка. Включи го от надписа „Само за четене“ горе вдясно или от „Редактирай връзката“."));
         var found = await ReadAsync($"""
-            SELECT c.relkind::text, has_any_column_privilege(c.oid, 'INSERT, UPDATE') OR has_table_privilege(c.oid, 'DELETE') FROM {OneTable}
-            """, reader => (Kind: reader.GetString(0), Allowed: reader.GetBoolean(1)), lifetime.Token,
+            SELECT c.relkind::text, has_any_column_privilege(c.oid, 'INSERT, UPDATE') OR has_table_privilege(c.oid, 'DELETE'),
+                c.relkind = 'r' AND EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhparent = c.oid)
+            FROM {OneTable}
+            """, reader => (Kind: reader.GetString(0), Allowed: reader.GetBoolean(1), Inherited: reader.GetBoolean(2)), lifetime.Token,
             [("schema", table.Schema), ("table", table.Name)]);
         if (found is not [var target])
             return new(Tr("няма я"), Tr("Таблицата вече не съществува."));
@@ -372,6 +374,9 @@ internal sealed partial class PostgresBrowser : SqlBrowser
             return new(Tr("външна таблица"), Tr("Данните са на друг сървър и той може да не отмени записа при грешка."));
         if (!target.Allowed)
             return new(Tr("няма права"), Tr("Потребителят на тази връзка няма право да променя таблицата."));
+        // За разлика от разделените таблици, при INHERITS ключът на родителя не важи за редовете от децата.
+        if (target.Inherited)
+            return new(Tr("наследена таблица"), Tr("Ключът на родителя не е общ за наследяващите го таблици. Отвори конкретната таблица за промяна."));
         if (!columns.Any(column => column.Primary))
             return new(Tr("няма ключ"), Tr("Таблицата няма първичен ключ или уникален индекс без NULL, затова един ред не може да се посочи еднозначно."));
         if (columns.Any(column => column.Primary && !PostgresRowWriter.IsComparable(column)))

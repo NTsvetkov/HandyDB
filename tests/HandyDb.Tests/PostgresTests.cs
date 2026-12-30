@@ -207,6 +207,46 @@ public sealed class PostgresDatabaseTests
     }
 
     [Fact]
+    public async Task A_case_insensitive_collation_cannot_hide_a_concurrent_change()
+    {
+        await using var admin = Npgsql.NpgsqlDataSource.Create("Host=127.0.0.1;Port=33321;Username=postgres;Password=handy-test-root;Database=handy_demo");
+        async Task Run(string sql)
+        {
+            await using var command = admin.CreateCommand(sql);
+            await command.ExecuteNonQueryAsync();
+        }
+        await Run("""
+            CREATE SCHEMA row_checks;
+            CREATE COLLATION row_checks.folded (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+            CREATE TABLE row_checks.labels (id integer PRIMARY KEY, label text COLLATE row_checks.folded);
+            INSERT INTO row_checks.labels VALUES (1, 'abc');
+            """);
+        var browser = new PostgresBrowser("Тест", "127.0.0.1", 33321, "postgres", "handy-test-root", "handy_demo", allowWrites: true);
+        try
+        {
+            var table = new SqlTable(browser, "row_checks", "labels");
+            var columns = await browser.ColumnsAsync(table);
+            var row = new DemoRow(Assert.Single((await browser.PageAsync(table, columns, null, false, 1, 0, null, fullValues: true)).Rows));
+            row.Set(1, "mine");
+            await Run("UPDATE row_checks.labels SET label = 'ABC' WHERE id = 1");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => browser.SaveRowsAsync(table, columns, [row]));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => browser.DeleteRowsAsync(table, columns, [row]));
+            Assert.Equal("ABC", Assert.Single((await browser.PageAsync(table, columns, null, false, 1, 0, null)).Rows)[1]);
+
+            // Ключът на обикновена таблица не ограничава редовете, които идват от наследниците ѝ.
+            await Run("CREATE TABLE row_checks.child () INHERITS (row_checks.labels); INSERT INTO row_checks.child VALUES (1, 'abc')");
+            Assert.NotNull((await browser.WriteAccessAsync(table, columns)).Reason);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => browser.DeleteRowsAsync(table, columns, [row]));
+            Assert.Equal(2, await browser.CountAsync(table, columns, null, default));
+        }
+        finally
+        {
+            browser.Disconnect();
+            await Run("DROP SCHEMA row_checks CASCADE");
+        }
+    }
+
+    [Fact]
     public async Task Changes_the_structure_in_one_transaction()
     {
         await using var admin = Npgsql.NpgsqlDataSource.Create("Host=127.0.0.1;Port=33321;Username=handy_editor;Password=handy-edit-demo;Database=handy_demo");

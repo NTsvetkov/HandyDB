@@ -258,9 +258,10 @@ internal abstract partial class SqlBrowser(string name, bool allowWrites)
                 continue;
 
             var binary = IsBinaryValue(reader, index);
-            var display = Text(reader, index);
-            values[index] = display is { Length: > 400 } ? display[..400] + "…" : display;
-            if (binary || display is { Length: > 400 })
+            // Запазваме и вида на стойността при SQLite, както при четенето на цял ред.
+            var display = Cell(reader, index);
+            values[index] = display is { Length: > CopyAs.ShownLength } ? display[..CopyAs.ShownLength] + "…" : display;
+            if (binary || display is { Length: > CopyAs.ShownLength })
                 partial(index);
         }
         return values;

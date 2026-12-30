@@ -90,13 +90,14 @@ internal partial class SqliteBrowser : SqlBrowser
             reader => (Name: reader.GetString(0), Type: reader.GetString(1), NotNull: reader.GetBoolean(2), Default: reader.GetBoolean(3),
                 Key: reader.GetInt32(4), Computed: reader.GetInt32(5) != 0), token, ("@name", table.Name));
         var checks = await ChecksAsync(connection, table.Name, token);
-        var single = found.Count(column => column.Key > 0) == 1;
+        // При INTEGER PRIMARY KEY DESC ключът има отделен индекс и не е другото име на rowid.
+        var numbered = !target.WithoutRowId && found.Where(column => column.Key > 0).ToArray() is [var key] &&
+            key.Type.Equals("INTEGER", StringComparison.OrdinalIgnoreCase) && !await HasPrimaryIndexAsync(connection, Main, table.Name, token);
         var columns = found.Select(column =>
         {
             // Точно INTEGER PRIMARY KEY получава номера си от SQLite. Когато е и външен ключ, номерът трябва да се избере.
-            var numbered = single && column.Key > 0 && !target.WithoutRowId && column.Type.Equals("INTEGER", StringComparison.OrdinalIgnoreCase);
             return new SqlColumn(column.Name, column.Type, column.Key > 0, !column.NotNull && column.Key == 0,
-                column.Computed ? SqliteRowWriter.Computed : numbered && !foreign.Contains(column.Name) ? SqliteRowWriter.ServerKey
+                column.Computed ? SqliteRowWriter.Computed : numbered && column.Key > 0 && !foreign.Contains(column.Name) ? SqliteRowWriter.ServerKey
                     : column.Default ? SqliteRowWriter.HasDefault : "")
             {
                 Choices = AllowedValues.FromChecks(checks, column.Name, brackets: true)
@@ -337,7 +338,7 @@ internal partial class SqliteBrowser : SqlBrowser
                     $"WHERE {string.Join(" AND ", key.Select((name, i) => $"t.{name} IS @key{i}"))}";
                 for (var i = 0; i < key.Length; i++)
                     command.Parameters.AddWithValue($"@key{i}", keys[row][i]);
-                saved[row] = (await ReadPageAsync(command, columns.Length, 1, token)).Rows is [var values] ? values
+                saved[row] = await ReadPageAsync(command, columns.Length, 1, token) is { HasNext: false, Rows: [var values] } ? values
                     : throw new InvalidOperationException(Tr("Тригер в базата е преместил записания ред. Нищо не е записано."));
             }
             // Файлът е на този компютър и при грешка промените сигурно не са приети.
@@ -360,7 +361,13 @@ internal partial class SqliteBrowser : SqlBrowser
                 await using var reader = await command.LoggedAsync(run => run.ExecuteReaderAsync(token));
                 List<object[]> found = [];
                 while (await reader.ReadAsync(token))
-                    found.Add(Enumerable.Range(0, key.Length).Select(reader.GetValue).ToArray());
+                {
+                    var values = Enumerable.Range(0, key.Length).Select(reader.GetValue).ToArray();
+                    // Дори неизброена част от ключа може да получи DEFAULT NULL или двоична стойност.
+                    if (values.Any(value => value is DBNull or byte[]))
+                        throw SqliteRowWriter.MissingKey();
+                    found.Add(values);
+                }
                 return found;
             }
         }, write: true, unchanged: Tr("Нищо не е записано."));
