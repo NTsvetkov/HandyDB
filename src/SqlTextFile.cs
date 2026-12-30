@@ -111,7 +111,9 @@ internal sealed class SqlTextFile
     public static SqlTextFile Write(string path, string text, SqlTextFile? previous, bool checkVersion = false, string? replaced = null)
     {
         path = System.IO.Path.GetFullPath(path);
-        var target = File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
+        // При „Запиши като“ файлът може още да не съществува.
+        var target = new FileInfo(path).LinkTarget is null
+            ? path : File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
         var (bytes, encoding) = Encode(text, previous?.encoding ?? new UTF8Encoding(false));
         if (bytes.Length > MaxLength)
             throw new InvalidOperationException(Tr("Текстът е над 5 MB, а толкова е най-много за SQL таба. Раздели го на няколко файла."));
