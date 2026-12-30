@@ -30,6 +30,28 @@ public sealed class HistoryAndEncodingTests
     }
 
     [Fact]
+    public void Tabs_can_detect_eviction_and_clear_after_a_successful_write()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var entries = Enumerable.Range(0, 501).Select(i => new HistoryEntry(DateTime.UtcNow, "test", "main", $"SELECT {i}", 1, false)).ToArray();
+            QueryHistory.Save(path, [entries[^1]]);
+            Assert.True(QueryHistory.Contains("SELECT 500"));
+            QueryHistory.Save(path, QueryHistory.Newest(entries).ToArray());
+            Assert.False(QueryHistory.Contains("SELECT 500"));
+            Assert.True(QueryHistory.Contains("SELECT 0"));
+            Assert.Equal(500, QueryHistory.Load(path).Count);
+            QueryHistory.Save(path, []);
+            Assert.False(QueryHistory.Contains("SELECT 0"));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void Credential_statements_are_kept_out_of_history()
     {
         Assert.True(SqlScript.HasPassword("CREATE LOGIN demo WITH PASSWORD = 0x1234 HASHED", SqlDialect.SqlServer));

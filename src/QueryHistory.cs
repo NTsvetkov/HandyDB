@@ -18,6 +18,11 @@ internal static class QueryHistory
     private static readonly SemaphoreSlim Writing = new(1);
     private static readonly string PathToHistory = AppFolder.File("history.json");
 
+    // След изчистване или отпадане на стари заявки табът отново пита преди затваряне.
+    // Подменяме целия списък след успешен запис. Четенето от прозореца не чака диска.
+    private static volatile HashSet<string> savedSql = [];
+    public static bool Contains(string sql) => savedSql.Contains(sql);
+
     /// <summary>Най-новите са първи.</summary>
     public static List<HistoryEntry> Read()
     {
@@ -77,7 +82,7 @@ internal static class QueryHistory
             // Два прозореца от отделни процеси не бива да заменят един и същ стар списък.
             AppFolder.Create();
             using var guard = File.Open(PathToHistory + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            Save(change());
+            Save(PathToHistory, change().ToArray());
             return null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
@@ -90,13 +95,14 @@ internal static class QueryHistory
         }
     });
 
-    private static void Save(IEnumerable<HistoryEntry> entries)
+    internal static void Save(string path, IReadOnlyList<HistoryEntry> entries)
     {
-        var temporary = PathToHistory + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             File.WriteAllText(temporary, JsonSerializer.Serialize(entries));
-            File.Move(temporary, PathToHistory, overwrite: true);
+            File.Move(temporary, path, overwrite: true);
+            savedSql = entries.Select(entry => entry.Sql).ToHashSet(StringComparer.Ordinal);
         }
         finally
         {

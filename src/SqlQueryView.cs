@@ -474,7 +474,7 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
     /// <summary>Затварянето би загубило текст: незаписан файл или заявка, която не е в историята.</summary>
     public bool HasUnsavedText => IsWriting || (file is null ? HasUnsavedQuery : HasUnsavedFile);
 
-    private bool HasUnsavedQuery => editor.Text.Trim() is { Length: > 0 } text && text != inHistory;
+    private bool HasUnsavedQuery => editor.Text.Trim() is { Length: > 0 } text && (text != inHistory || !QueryHistory.Contains(text));
 
     /// <summary>В резултат от заявка има променени редове, които още не са записани.</summary>
     public bool HasUnsavedRows => Results.Any(view => view.Editor.IsSaving || view.Editor.CountChanges() > 0);
