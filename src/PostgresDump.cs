@@ -475,9 +475,10 @@ internal sealed class PostgresDump
                     create += link.Partition ? $";\nALTER TABLE {parent} ATTACH PARTITION {name} {bound}" : $";\nALTER TABLE {name} INHERIT {parent}";
                 }
                 definitions[node] = new("TABLE", create, $"DROP TABLE IF EXISTS {name}");
-                if (item.Kind == "r" && copied.Count > 0)
+                if (item.Kind == "r")
                 {
-                    var target = $"{name} ({string.Join(", ", copied)})";
+                    // Дори таблица само с изчисляеми колони или с нула колони има редове. COPY ги представя с празни редове.
+                    var target = copied.Count == 0 ? name : $"{name} ({string.Join(", ", copied)})";
                     rows[node] = new(DumpPart.Rows, "TABLE", schema, item.Name, $"COPY {target} TO stdout") { Into = $"COPY {target} FROM stdin", Rows = item.Rows, Bytes = item.Bytes };
                 }
                 if (secured)

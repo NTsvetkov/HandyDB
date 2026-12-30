@@ -333,7 +333,8 @@ internal sealed partial class PostgresFile : SqlFile
                 throw Refuse(statement, Tr("командата трие повече от един обект или и зависимите от него"));
             if (action == "ALTER" && Moves().IsMatch(plain))
                 throw Refuse(statement, Tr("преименуване и местене не се поддържа при връщане"));
-            if (action == "COPY" && !FromFile().IsMatch(plain))
+            // При много колони FROM stdin е след първите 4000 знака, включително в нашите собствени копия.
+            if (action == "COPY" && !FromFile().IsMatch(head.Length == statement.Text.Length ? plain : WithoutQuotes(statement.Text)))
                 throw Refuse(statement, Tr("COPY се поддържа само с редове в самия файл"));
             return new(action switch
             {

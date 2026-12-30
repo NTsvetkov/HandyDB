@@ -66,7 +66,7 @@ internal sealed partial class FirebirdBrowser
                 await writer.WriteAsync($"COMMIT;\n{SqlFile.Footer}\n");
                 progress.Report(new(Tr("Довършване на файла…"), 1));
             }, bom: false, newLine: "\n");
-            return new BackupResult(dump.Tables.Count, rows, dump.Views.Count, dump.Functions.Count + dump.Procedures.Count, dump.Triggers.Count, []);
+            return new BackupResult(dump.Tables.Count, rows, dump.Views.Count, dump.Functions.Count + dump.Procedures.Count, dump.Triggers.Count, dump.Notes);
 
             // Коментар в края на командата би скрил края ѝ.
             static string End(string sql, string term) => sql + (sql[(sql.LastIndexOf('\n') + 1)..].Contains("--") ? "\n" : "") + term + "\n";

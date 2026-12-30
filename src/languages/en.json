@@ -230,6 +230,7 @@
   "Връзка: {0}\n{1}: {2}": "Connection: {0}\n{1}: {2}",
   "Преглед на съдържанието…": "Reviewing the contents…",
   "Изтриване без копие": "Delete without a copy",
+  "Копието в {0} може да е непълно. Да продължа ли с изтриването въпреки предупрежденията?": "The backup in {0} may be incomplete. Continue deleting despite the warnings?",
   "Не е направено копие от този прозорец. Да изтрия ли завинаги {0} от {1} във връзката {2}?": "No copy was made from this window. Permanently delete {0} from {1} on connection {2}?",
   "{0:N0} таблици": "{0:N0} tables",
   "Изтрий без копие": "Delete without a copy",

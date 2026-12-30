@@ -90,6 +90,9 @@ internal sealed partial class SqliteFile : SqlFile
     /// <summary>Виртуалните таблици във файла. Служебните им таблици идват с тях и не се показват отделно.</summary>
     public IEnumerable<string> Virtual => Objects.Where(item => item.Created == "VIRTUAL TABLE").Select(item => item.Name);
 
+    /// <summary>Таблици с DELETE без условие. При IF NOT EXISTS може да са останали от получателя.</summary>
+    public HashSet<string> Cleared { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     public new static SqliteFile Scan(string path, IProgress<TransferProgress> progress, CancellationToken token)
     {
         using (var start = File.OpenRead(path))
@@ -140,6 +143,9 @@ internal sealed partial class SqliteFile : SqlFile
             // Изпразва се само таблица от същия файл.
             case FileAction.Rows when item.Created is null:
                 throw Refuse(statement, Tr("командата изтрива редове от таблица, която не е от файла"));
+            case FileAction.Rows:
+                Cleared.Add(command.Name);
+                break;
             case FileAction.Insert or FileAction.Alter:
                 item.HasRows = true;
                 break;

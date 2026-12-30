@@ -438,6 +438,62 @@ public sealed class SqliteFileTests : IDisposable
     }
 
     [Fact]
+    public async Task Restore_does_not_clear_an_existing_table_after_create_if_not_exists()
+    {
+        var sql = Path.Combine(folder, "existing.sql");
+        File.WriteAllText(sql, "CREATE TABLE IF NOT EXISTS notes (title); DELETE FROM NOTES;");
+        var file = browser.Scan(sql, NoProgress, default);
+        var plan = await browser.PlanRestoreAsync(file, "main", default);
+        Assert.Contains("notes", plan.Problem);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => browser.RestoreAsync(file, plan, NoProgress, default));
+        Assert.Equal(3L, Run("SELECT count(*) FROM notes"));
+
+        // Съвпадение по начало на името с виртуална таблица не прави обикновената таблица нейна служебна.
+        Run("CREATE TABLE docs_notes (id); INSERT INTO docs_notes VALUES (1)");
+        File.WriteAllText(sql, "DROP TABLE IF EXISTS docs; CREATE VIRTUAL TABLE docs USING fts5(title); CREATE TABLE IF NOT EXISTS docs_notes (id); DELETE FROM docs_notes;");
+        file = browser.Scan(sql, NoProgress, default);
+        Assert.Contains("docs_notes", (await browser.PlanRestoreAsync(file, "main", default)).Problem);
+    }
+
+    [Fact]
+    public async Task Descending_inline_integer_primary_key_keeps_its_separate_rowid()
+    {
+        Run("CREATE TABLE descending (id INTEGER PRIMARY KEY DESC); INSERT INTO descending (rowid, id) VALUES (19, NULL), (12, 111)");
+        string[] names = ["descending"];
+        var other = Path.Combine(folder, "other.db");
+        Run("PRAGMA user_version = 1", other);
+        var target = new SqliteBrowser("Друга", other, allowWrites: true);
+        var copy = await target.PlanCopyAsync(browser, "main", names, "main", default);
+        await target.CopyAsync(browser, names, copy, true, NoProgress, default);
+        const string values = "SELECT group_concat(rowid || ':' || quote(id)) FROM (SELECT rowid, id FROM descending ORDER BY rowid)";
+        Assert.Equal("12:111,19:NULL", Run(values, other));
+
+        var sql = Path.Combine(folder, "descending.sql");
+        await browser.BackupAsync("main", names, sql, NoProgress, default);
+        var file = target.Scan(sql, NoProgress, default);
+        var restore = await target.PlanRestoreAsync(file, "main", default);
+        await target.RestoreAsync(file, restore, NoProgress, default);
+        Assert.Equal("12:111,19:NULL", Run(values, other));
+    }
+
+    [Fact]
+    public async Task Copy_requires_a_fresh_preview_if_another_trigger_would_be_lost()
+    {
+        var other = Path.Combine(folder, "target.db");
+        Run("CREATE TABLE notes (old); INSERT INTO notes VALUES (42)", other);
+        var target = new SqliteBrowser("Друга", other, allowWrites: true);
+        var plan = await target.PlanCopyAsync(browser, "main", ["notes"], "main", default);
+        Assert.Empty(plan.Lost);
+        Run("CREATE TRIGGER later AFTER DELETE ON notes BEGIN SELECT 1; END", other);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => target.CopyAsync(browser, plan.Names, plan, true, NoProgress, default));
+        Assert.Equal(42L, Run("SELECT old FROM notes", other));
+        plan = await target.PlanCopyAsync(browser, "main", ["notes"], "main", default);
+        Assert.Equal(["later (notes)"], plan.Lost);
+        await target.CopyAsync(browser, plan.Names, plan, true, NoProgress, default);
+        Assert.Equal(3L, Run("SELECT count(*) FROM notes", other));
+    }
+
+    [Fact]
     public async Task Replacing_a_table_never_breaks_links_without_consent()
     {
         var other = Path.Combine(folder, "връзки.db");

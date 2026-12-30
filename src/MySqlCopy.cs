@@ -199,7 +199,7 @@ internal sealed partial class MySqlBrowser
         if (plan.Problem is not null)
             throw new InvalidOperationException(plan.Problem);
         if (plan.NewDatabase != reviewed.NewDatabase || plan.Blocked.Count > 0 ||
-            !plan.Existing.Keys.Order().SequenceEqual(reviewed.Existing.Keys.Where(names.Contains).Order()))
+            !plan.Existing.Keys.Order().SequenceEqual(reviewed.Existing.Keys.Where(names.Contains).Order()) || plan.Lost.Except(reviewed.Lost).Any())
             throw new InvalidOperationException(Tr($"„{plan.Schema}“ е променена след прегледа. Нищо не е копирано. Натисни „Провери“ и опитай отново."));
 
         List<string> finished = [], warnings = [];

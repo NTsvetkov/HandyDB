@@ -28,6 +28,10 @@ internal partial class SqliteBrowser
 
     private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
 
+    // При INTEGER PRIMARY KEY DESC SQLite създава отделен индекс. Колоната не е друго име на rowid.
+    private static async Task<bool> HasPrimaryIndexAsync(SqliteConnection connection, string schema, string table, CancellationToken token) =>
+        (await ReadAsync(connection, "SELECT 1 FROM pragma_index_list(@name, @schema) WHERE origin = 'pk'", _ => 1, token, ("@name", table), ("@schema", schema))).Count != 0;
+
     public override string? NameProblem(string name) => name == Main ? null : Tr("Във файл на SQLite има само една база и тя се казва main.");
 
     /// <param name="names">Null е целият файл.</param>
@@ -52,7 +56,8 @@ internal partial class SqliteBrowser
             var kind = kinds[table.Name];
             var columns = kind.Type == "virtual" ? [] : await ReadAsync(connection, "SELECT name, hidden, pk, type FROM pragma_table_xinfo(@name, @schema) ORDER BY cid",
                 reader => (Name: reader.GetString(0), Hidden: reader.GetInt64(1), Key: reader.GetInt64(2), Type: reader.GetString(3)), token, ("@name", table.Name), ("@schema", schema));
-            var alias = columns.Where(column => column.Key > 0).ToArray() is [var key] && Names.Equals(key.Type, "INTEGER");
+            var alias = !kind.WithoutRowId && columns.Where(column => column.Key > 0).ToArray() is [var key] && Names.Equals(key.Type, "INTEGER")
+                && !await HasPrimaryIndexAsync(connection, schema, table.Name, token);
             var hidden = kind.Type == "virtual" || kind.WithoutRowId || alias ? null
                 : new[] { "rowid", "_rowid_", "oid" }.FirstOrDefault(name => !columns.Any(column => Names.Equals(column.Name, name)));
             List<SqliteSource> shadows = [];
@@ -236,13 +241,24 @@ internal partial class SqliteBrowser
         var there = await ExistingAsync(connection, token);
         var virtuals = file.Virtual.ToArray();
         var dropped = file.Objects.Where(item => item.Kind == "TABLE" && item.DroppedFirst.Count > 0).Select(item => item.Name).ToHashSet(Names);
+        HashSet<string> shadows = file.Cleared.Count == 0 ? [] :
+            (await ReadAsync(connection, "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'shadow'", reader => reader.GetString(0), token)).ToHashSet(Names);
         List<string> replaced = [], added = [], created = [], problems = [];
         foreach (var item in file.Objects)
         {
-            // Служебните таблици следват виртуалната си.
-            if (item.Kind == "TABLE" && virtuals.Any(name => item.Name.StartsWith(name + "_", StringComparison.OrdinalIgnoreCase)) && item.Tolerant)
-                continue;
             var other = there.FirstOrDefault(found => Names.Equals(found.Name, item.Name));
+            // Служебните таблици следват виртуалната си. Съвпадение само по име не е достатъчно, за да изпразним заварена таблица.
+            if (item.Kind == "TABLE" && item.Tolerant && !dropped.Contains(item.Name))
+            {
+                if (virtuals.Any(name => item.Name.StartsWith(name + "_", StringComparison.OrdinalIgnoreCase)
+                    && (other is null || shadows.Contains(item.Name) && dropped.Contains(name))))
+                    continue;
+                if (other is not null && file.Cleared.Contains(item.Name))
+                {
+                    problems.Add(Tr($"{item.Name} вече съществува, а в .sql файла няма команда, която да я замени. Създай празен файл от „Нова връзка“ и го върни в него."));
+                    continue;
+                }
+            }
             var kind = other?.Type.ToUpperInvariant();
             var label = (other?.Type ?? item.Created) is "view" or "VIEW" ? Tr($"{item.Name} (изглед)") : item.Name;
             if (item.Kind != "TABLE")
@@ -476,7 +492,7 @@ internal partial class SqliteBrowser
             var content = await ContentAsync(connection, names, false, token, From);
             var plan = await PlanCopyAsync(connection, content, Plan(content, names, connection), token);
             if (plan.Blocked.Count > 0 || !plan.Names.Order().SequenceEqual(names.Order()) ||
-                !plan.Existing.Keys.Order().SequenceEqual(reviewed.Existing.Keys.Where(name => names.Contains(name, Names)).Order()))
+                !plan.Existing.Keys.Order().SequenceEqual(reviewed.Existing.Keys.Where(name => names.Contains(name, Names)).Order()) || plan.Lost.Except(reviewed.Lost).Any())
                 throw new InvalidOperationException(Tr("Нещо е променено след прегледа. Нищо не е копирано. Натисни „Провери“ и опитай отново."));
             var empty = (await ExistingAsync(connection, token)).Count == 0;
             var before = await OrphansAsync(connection, token);

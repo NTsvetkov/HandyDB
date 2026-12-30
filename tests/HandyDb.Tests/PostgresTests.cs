@@ -447,6 +447,8 @@ public sealed class PostgresDatabaseTests
             Assert.Equal(await Describe("copy_from"), await Describe("copy_from-copy"));
             const string content = """SELECT (SELECT string_agg(p::text, '|' ORDER BY id) FROM "Родител" p) || (SELECT string_agg(s::text, '|') FROM stored s)""";
             Assert.Equal(await Run("copy_from", content), await Run("copy_from-copy", content));
+            Assert.Equal(2L, await Run("copy_from-copy", "SELECT count(*) FROM zero_columns"));
+            Assert.Equal(42L, await Run("copy_from-copy", "SELECT sum(answer) FROM generated_only"));
             Assert.Equal(4, await Run("copy_from-copy", """INSERT INTO "Родител" (code) VALUES ('нов') RETURNING id"""));
             await Assert.ThrowsAsync<InvalidOperationException>(() => second.PlanCopyAsync(server, "copy_from", null, "copy_from", default));
 
@@ -474,9 +476,13 @@ public sealed class PostgresDatabaseTests
             plan = await to.PlanCopyAsync(from, "public", ["child", "Родител", "counted", "ruled"], "нова", default);
             Assert.Equal(["child", "counted", "Родител"], plan.Existing.Keys.Order(StringComparer.Ordinal));
             Assert.Equal(["ruled"], plan.Blocked);
+            // Правило, добавено след прегледа, не бива да изчезва с презаписването на таблицата.
+            string[] chosen = ["child", "Родител", "counted"];
+            await Run("copy_to", """CREATE POLICY later ON "нова".child USING (true)""");
+            Assert.Contains("след прегледа", (await Assert.ThrowsAsync<InvalidOperationException>(() => to.CopyAsync(from, chosen, plan, true, progress, default))).Message);
+            await Run("copy_to", """DROP POLICY later ON "нова".child""");
             // Чуждият изглед пречи и нищо не се променя.
             await Run("copy_to", """CREATE VIEW "нова".outsider AS SELECT * FROM "нова".child""");
-            string[] chosen = ["child", "Родител", "counted"];
             Assert.Contains("outsider", (await Assert.ThrowsAsync<InvalidOperationException>(() => to.CopyAsync(from, chosen, plan, true, progress, default))).Message);
             Assert.Equal(4L, await Run("copy_to", """SELECT count(*) FROM "нова"."Родител" """));
             await Run("copy_to", """DROP VIEW "нова".outsider""");
@@ -667,6 +673,8 @@ public sealed class PostgresDatabaseTests
     private const string Rich = """
         CREATE SCHEMA other;
         CREATE EXTENSION pg_trgm;
+        CREATE TABLE zero_columns (); INSERT INTO zero_columns DEFAULT VALUES; INSERT INTO zero_columns DEFAULT VALUES;
+        CREATE TABLE generated_only (answer integer GENERATED ALWAYS AS (42) STORED); INSERT INTO generated_only DEFAULT VALUES;
         CREATE TYPE other.mood AS ENUM ('да', 'не''о');
         CREATE TYPE pair AS (a integer, b other.mood[]);
         CREATE DOMAIN positive AS integer DEFAULT 1 CONSTRAINT above CHECK (VALUE > 0);
@@ -745,6 +753,8 @@ public sealed class PostgresDatabaseTests
                     (SELECT string_agg(s::text, '|') FROM stored s) || (SELECT count(*) FROM base)
                 """;
             Assert.Equal(await Run("dump_from", content), await Run("dump_to", content));
+            Assert.Equal(2L, await Run("dump_to", "SELECT count(*) FROM zero_columns"));
+            Assert.Equal(42L, await Run("dump_to", "SELECT sum(answer) FROM generated_only"));
             Assert.Equal(4, await Run("dump_to", """INSERT INTO "Родител" (code) VALUES ('нов') RETURNING id"""));
             Assert.Equal(20, await Run("dump_to", "INSERT INTO child (parent) VALUES (1) RETURNING id"));
 
@@ -819,6 +829,15 @@ public sealed class PostgresFileTests
     [InlineData("INSERT INTO a VALUES ('\\'), (E'\\';'), (U&'a''b');", "Insert TABLE public.a")]
     [InlineData("ALTER TABLE ONLY public.a OWNER TO someone; GRANT ALL ON a TO b; DROP TABLE IF EXISTS a;", "Drop TABLE public.a")]
     public void Reads_commands(string sql, string expected) => Assert.Equal(expected, Assert.Single(Read(sql)));
+
+    [Fact]
+    public void Reads_copy_with_a_long_column_list()
+    {
+        var columns = string.Join(", ", Enumerable.Range(1, 350).Select(i => $"\"column_number_{i}\""));
+        Assert.True(columns.Length > 4000);
+        Assert.Equal("Rows TABLE public.wide", Assert.Single(Read($"COPY wide ({columns}) FROM stdin;\n\\.\n")));
+        Assert.Throws<FormatException>(() => Read($"COPY wide ({columns}, \"FROM stdin\") TO stdout;\n\\.\n"));
+    }
 
     [Theory]
     [InlineData("DROP TABLE a CASCADE;")]

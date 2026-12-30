@@ -79,7 +79,7 @@ internal sealed partial class SqlServerBrowser
         {
             var (plan, dump, replaced) = await PlanCopyAsync(source, reading, snapshot, origin, schema, reviewed.Source.Names is null ? null : names, reviewed.Schema, reviewed.Names.Except(names).ToHashSet(), token);
             if (plan.NewDatabase != reviewed.NewDatabase || plan.Blocked.Count > 0 || !plan.Names.Order().SequenceEqual(names.Order()) ||
-                !plan.Existing.Keys.Order().SequenceEqual(reviewed.Existing.Keys.Where(names.Contains).Order()))
+                !plan.Existing.Keys.Order().SequenceEqual(reviewed.Existing.Keys.Where(names.Contains).Order()) || plan.Lost.Except(reviewed.Lost).Any())
                 throw new InvalidOperationException(Tr($"Нещо е променено след прегледа. Нищо в „{plan.Schema}“ не е копирано. Натисни „Провери“ и опитай отново."));
             if (!snapshot && withRows)
                 await LockAsync(source, reading, dump, token);

@@ -83,7 +83,7 @@ internal sealed partial class SqlServerBrowser
                 await writer.WriteAsync($"COMMIT TRANSACTION;\nGO\n{SqlFile.Footer}\n");
                 progress.Report(new(Tr("Довършване на файла…"), 1));
             }, bom: true, newLine: "\n");
-            return new BackupResult(dump.Tables.Count, rows, dump.Views.Count, dump.Functions.Count + dump.Procedures.Count, dump.Triggers.Count, []);
+            return new BackupResult(dump.Tables.Count, rows, dump.Views.Count, dump.Functions.Count + dump.Procedures.Count, dump.Triggers.Count, dump.Notes);
         }, Tr("Копието не е направено."), cancellationToken);
     }
 

@@ -100,7 +100,7 @@ internal sealed partial class PostgresBrowser
                 await writer.WriteAsync($"\nCOMMIT;\n{SqlFile.Footer}\n");
                 progress.Report(new(Tr("Довършване на файла…"), 1));
             }, bom: false, newLine: "\n");
-            return new BackupResult(dump.Tables.Count, rows, dump.Views.Count, dump.Functions.Count + dump.Procedures.Count, dump.Triggers.Count, []);
+            return new BackupResult(dump.Tables.Count, rows, dump.Views.Count, dump.Functions.Count + dump.Procedures.Count, dump.Triggers.Count, dump.Notes);
         }
         catch (PostgresException error) when (!token.IsCancellationRequested)
         {
