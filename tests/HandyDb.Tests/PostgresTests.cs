@@ -809,6 +809,11 @@ public sealed class PostgresDatabaseTests
             plan = await server.PlanRestoreAsync(file, "dump_to", default);
             Assert.Contains(plan.Replaced, item => item.StartsWith("child ("));
             Assert.Equal(["тригер extra (child)"], plan.Lost);
+            // Едноименният тригер от файла няма да възстанови правилото за достъп.
+            await Run("dump_to", """CREATE POLICY logged ON "Родител" USING (true)""");
+            await Assert.ThrowsAsync<InvalidOperationException>(() => server.RestoreAsync(file, plan, progress, default));
+            plan = await server.PlanRestoreAsync(file, "dump_to", default);
+            Assert.Contains("правило за достъп logged (Родител)", plan.Lost);
             await server.RestoreAsync(file, plan, progress, default);
             Assert.Equal(2L, await Run("dump_to", "SELECT count(*) FROM child"));
             Assert.Equal("handy_editor true", await Run("dump_to", "SELECT tableowner || ' ' || has_table_privilege('handy_reader', 'child', 'SELECT') FROM pg_tables WHERE tablename = 'child'"));

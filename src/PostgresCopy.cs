@@ -80,7 +80,7 @@ internal sealed partial class PostgresBrowser
             notes.Add(Tr($"Процедури и функции, които вече ги има в „{target}“ и остават както са: {MySqlBrowser.Some(kept)}."));
         var own = dump.Steps.Where(step => step.Kind is "TRIGGER" or "POLICY").Select(step => (moved(step.Schema), step.Name, step.Kind, step.Object)).ToHashSet();
         var lost = there.Where(item => item.Table.Length > 0 && replaced.Contains((item.Schema, item.Table)) && !own.Contains((item.Schema, item.Table, item.Kind, item.Name)))
-            .Select(item => $"{item.Name} ({item.Table})").ToArray();
+            .Select(LostLabel).ToArray();
         var extensions = dump.Steps.Where(step => step.Kind == "EXTENSION").Select(step => step.Name).ToArray();
         if (extensions.Except(await ReadAsync("SELECT name::text FROM pg_available_extensions", reader => reader.GetString(0), token)).ToArray() is { Length: > 0 } missing)
             problems.Add(Tr($"На сървъра получател не са инсталирани разширенията {string.Join(", ", missing)}."));
