@@ -22,6 +22,11 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - Редовете в резултат от SQL заявка се променят и изтриват направо там, с бутона **Редактирай**, F2 или двоен клик. Заявката трябва да е към една таблица и в нея да е първичният ѝ ключ, а когато не може, програмата казва защо.
 - **Връзка без SSL** в прозореца на връзката, за MySQL, MariaDB и PostgreSQL сървър на друг компютър, който няма SSL. Досега към такъв сървър не можеше да се влезе. Когато причината е тази, съобщението вече го казва.
 - Програмата се отваря със същия размер и на същото място на екрана, както е затворена.
+- По-сигурно затваряне: таб или програмата не се затварят, докато записът тече, а за незаписаните промени се пита и когато табът не е отпред.
+- Влизане в клетка и излизане без писане не променя стойността ѝ. Празен текст се задава с **Празен текст** от менюто с десен бутон, а NULL остава с Delete.
+- По-точен запис на редове в SQLite и PostgreSQL. Таблица в PostgreSQL, която други наследяват с `INHERITS`, е само за четене и редовете се променят в наследниците.
+- Копията на PostgreSQL пазят и следващия номер след `RESTART`. Ако копието преди изтриване може да е непълно, програмата пита още веднъж.
+- Повредени знаци в .sql файл спират връщането и отварянето му, вместо да се подменят незабелязано.
 
 **English**
 
@@ -37,6 +42,11 @@ so the `**Български**` and `**English**` lines must stay exactly as the
 - Rows in an SQL query result can be changed and deleted right there, with the **Edit** button, F2 or a double-click. The query must read a single table and include its primary key; when editing is not possible, the program says why.
 - **Connect without SSL** in the connection window, for a MySQL, MariaDB or PostgreSQL server on another computer that has no SSL. Until now you could not connect to such a server. When this is the reason, the message now says so.
 - The program opens with the same size and in the same place on the screen as when it was closed.
+- Safer closing: a tab or the program does not close while a save is running, and you are asked about unsaved changes even when the tab is not in front.
+- Entering a cell and leaving it without typing does not change its value. Empty text is set with **Empty text** in the right-click menu, and NULL is still set with Delete.
+- More precise saving of rows in SQLite and PostgreSQL. A PostgreSQL table that others inherit from with `INHERITS` is read-only, and its rows are changed in the inheriting tables.
+- PostgreSQL backups also keep the next number after `RESTART`. If the backup made before a deletion may be incomplete, the program asks once more.
+- Damaged characters in a .sql file stop it from being restored or opened, instead of being replaced unnoticed.
 
 ## 1.2.0 (2026-12-29)
 
