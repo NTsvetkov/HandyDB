@@ -183,11 +183,15 @@ internal static partial class SqlScript
         // В PostgreSQL CREATE TABLE … AS WITH може да променя други таблици.
         if (dialect.IsPostgres && parts[0].Is("CREATE") && parts.Take(4).Any(part => part.Is("TABLE")))
             start = Array.FindIndex(parts, part => part.Is("AS")) is >= 0 and var from ? from : parts.Length;
-        else if (parts[0].Is("GRANT", "REVOKE", "DENY", "COMMENT") || !dialect.IsSqlServer && parts[0].Is("CREATE", "ALTER", "RECREATE", "DROP"))
+        else if (!dialect.IsSqlServer && parts[0].Is("GRANT", "REVOKE", "DENY", "COMMENT", "CREATE", "ALTER", "RECREATE", "DROP"))
             return false;
         for (var i = start; i < parts.Length; i++)
         {
-            if (!parts[i].Is("UPDATE", "DELETE") || i + 1 == parts.Length || parts[i + 1].Is("OR", "STATISTICS") && parts[i].Is("UPDATE") && !IsConflict(i + 1) ||
+            // STATISTICS е име на таблица в другите диалекти. В SQL Server след правата
+            // в същата група до GO може да има и истински UPDATE или DELETE.
+            if (!parts[i].Is("UPDATE", "DELETE") || i + 1 == parts.Length ||
+                parts[i].Is("UPDATE") && (dialect.IsSqlServer && parts[i + 1].Is("STATISTICS") || dialect.IsFirebird && parts[i + 1].Is("OR")) ||
+                dialect.IsSqlServer && i > 0 && parts[i - 1].Is("GRANT", "REVOKE", "DENY") ||
                 i > 0 && (parts[i - 1].Symbol(".") || parts[i - 1].Symbol(",") || parts[i - 1].Is("ON", "FOR", "KEY", "THEN", "DO", "OR", "AFTER", "BEFORE", "OF", "NO")))
                 continue;
             var depth = 0;
@@ -206,9 +210,6 @@ internal static partial class SqlScript
                 return true;
         }
         return false;
-
-        // UPDATE OR IGNORE в SQLite е обикновена промяна, а UPDATE OR INSERT във Firebird е по ключ.
-        bool IsConflict(int index) => dialect.IsSqlite && parts[index].Is("OR");
     }
 
     /// <summary>Създава код, в който „;“ не е край на заявката.</summary>
