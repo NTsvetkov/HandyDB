@@ -145,7 +145,15 @@ public sealed class PostgresDatabaseTests
                 rows[0].Set(index, changed[index]);
                 await browser.SaveRowsAsync(table, columns, [rows[0]]);
                 Assert.False(rows[0].IsDirty);
-                Assert.Equal(changed[index], rows[0].Values[index]!.TrimEnd());
+                var expected = changed[index];
+                if (columns[index].Type == "timestamptz")
+                {
+                    // Сървърът връща същия момент в часовата зона на сесията, която може да не е UTC.
+                    await using var moment = admin.CreateCommand("SELECT $1::timestamptz::text");
+                    moment.Parameters.AddWithValue(expected);
+                    expected = (string)(await moment.ExecuteScalarAsync())!;
+                }
+                Assert.Equal(expected, rows[0].Values[index]!.TrimEnd());
             }
         Assert.Equal("О'НИЙЛ \\ @OLD1", rows[0].Values[^1]);
         Assert.Equal(rows[0].Values, (await Load("every_type")).Rows[0].Values);
