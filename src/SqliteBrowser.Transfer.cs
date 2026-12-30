@@ -118,8 +118,7 @@ internal partial class SqliteBrowser
     /// <summary>Записва таблиците или целия файл към един момент. Копието се появява на мястото си чак когато е пълно.</summary>
     public override Task<BackupResult> BackupAsync(string schema, IReadOnlyList<string>? names, string path, IProgress<TransferProgress> progress, CancellationToken cancellationToken)
     {
-        if (IsFile(path))
-            throw new InvalidOperationException(Tr("Това е файлът на самата база. Избери друго име за копието."));
+        CheckOutputPath(path);
         return UseAsync(async (connection, token) =>
         {
             // Без deferred SQLite би заключил файла за запис, а той е отворен само за четене.
@@ -430,6 +429,19 @@ internal partial class SqliteBrowser
         return "file://" + (name.StartsWith('/') ? "" : "/") + Uri.EscapeDataString(name).Replace("%2F", "/").Replace("%3A", ":");
     }
 
+    // CSV, SQL и копията пишат дори при връзка само за четене. Пазим и дневника на отворената база.
+    internal void CheckOutputPath(string target)
+    {
+        static string Resolve(string name) => File.Exists(name) ? File.ResolveLinkTarget(name, true)?.FullName ?? name : name;
+        var source = Resolve(FilePath);
+        var full = System.IO.Path.GetFullPath(target);
+        var destination = Resolve(full);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var suffix in new[] { "", "-wal", "-shm", "-journal" })
+            if (string.Equals(full, FilePath + suffix, comparison) || string.Equals(destination, source + suffix, comparison))
+                throw new InvalidOperationException(Tr("Това е файлът на самата база. Избери друго име за копието."));
+    }
+
     private bool IsFile(string other) => string.Equals(System.IO.Path.GetFullPath(other), FilePath, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     public override async Task<CopyPlan> PlanCopyAsync(SqlBrowser from, string schema, IReadOnlyList<string>? names, string target, CancellationToken cancellationToken)
@@ -552,8 +564,7 @@ internal partial class SqliteBrowser
     /// <summary>Точно копие на целия файл към един момент, също и докато друга програма го ползва.</summary>
     public Task DuplicateAsync(string target) => UseAsync(async (connection, _) =>
     {
-        if (IsFile(target))
-            throw new InvalidOperationException(Tr("Това е файлът на самата база. Избери друго име за копието."));
+        CheckOutputPath(target);
         // Останалите записи на стария файл биха се приложили върху новия и биха го развалили.
         if (new[] { "-wal", "-journal" }.Any(end => File.Exists(target + end)))
             throw new InvalidOperationException(Tr($"{target} се ползва от друга програма. Избери друго име за копието."));

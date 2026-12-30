@@ -240,6 +240,7 @@ internal partial class SqliteBrowser : SqlBrowser
         SqlFilterGroup? filters, char delimiter, string path, IProgress<long> progress, CancellationToken cancellationToken) =>
         UseAsync(async (connection, token) =>
         {
+            CheckOutputPath(path);
             await using var command = connection.CreateCommand();
             SelectRows(command, table, columns, sort, descending, filters, Field);
             // Скритият номер на реда не е данни от таблицата, но подредбата и филтърът може да го ползват.
@@ -265,6 +266,7 @@ internal partial class SqliteBrowser : SqlBrowser
         ReadOnlySql.ValidateSqlite(sql);
         return UseAsync(async (connection, token) =>
         {
+            CheckOutputPath(path);
             await using var command = connection.CreateCommand();
             command.CommandText = sql;
             return await WriteCsvAsync(command, delimiter, path, progress, token);

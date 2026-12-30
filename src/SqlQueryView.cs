@@ -417,6 +417,8 @@ internal sealed class SqlQueryView : UserControl, ISearches, ISaves
             else if ((replaced = await Task.Run(() => SqlTextFile.PrintOf(path!))) != file!.Print && !await Ui.ConfirmAsync(owner, Tr("Файлът е променен"),
                 Tr($"Друга програма е променила или изтрила {path}, след като е отворен тук. Да запиша ли текста от таба на негово място?"), Tr("Запиши")))
                 return false;
+            if (Browser is SqliteBrowser local)
+                local.CheckOutputPath(path!);
             var (text, previous) = (editor.Text, file);
             var saved = await Task.Run(() => SqlTextFile.Write(path!, text, previous, checkVersion: !picked, replaced));
             file = saved;
